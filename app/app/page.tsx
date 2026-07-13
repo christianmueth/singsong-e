@@ -152,7 +152,7 @@ export default async function AppPage() {
     <div className="max-w-6xl mx-auto p-6 space-y-8">
       <section className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
         <div className="rounded-3xl border border-sky-200 bg-gradient-to-br from-sky-50 via-white to-cyan-50 p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Workspace focus</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">Current session focus</p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-950">{workspaceTutorBrief.headline}</h1>
           <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-700">{workspaceTutorBrief.summary}</p>
           <div className="mt-5 grid gap-3 md:grid-cols-3">
@@ -163,18 +163,18 @@ export default async function AppPage() {
             ))}
           </div>
           <div className="mt-5 flex flex-wrap gap-3">
-            <Link href="/app/progress" className="rounded-full bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-              Review my progress
+            <Link href="/app/workspace" className="rounded-full bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+              Open studio workspace
             </Link>
-            <Link href="/how-adaptive-guidance-works" className="rounded-full border border-slate-300 px-4 py-2 text-sm font-medium text-slate-900 hover:bg-white">
-              Why this guidance appears
+            <Link href="/app/workspace/whiteboard" className="rounded-full border border-slate-300 px-4 py-2 text-sm font-medium text-slate-900 hover:bg-white">
+              Map the arrangement
             </Link>
           </div>
         </div>
 
         <div className="rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-lime-50 p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-700">Workspace continuity</p>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">What the workspace remembers right now</h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-700">Session continuity</p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">What the studio remembers right now</h2>
           <div className="mt-5 space-y-3">
             {memoryMoments.map((moment) => (
               <div key={moment} className="rounded-2xl border border-emerald-100 bg-white/90 p-4 text-sm leading-6 text-slate-700">
@@ -188,14 +188,14 @@ export default async function AppPage() {
       <section className="rounded-3xl border border-amber-200 bg-gradient-to-br from-amber-50 via-white to-orange-50 p-6 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-3xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">New workspace layer</p>
-            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Instructional chat is now a first-class productivity surface.</h2>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">Studio workflow</p>
+            <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Guided planning, visual mapping, and brief-building belong in the same music workspace.</h2>
             <p className="mt-3 text-sm leading-7 text-slate-700">
-              This is the first step toward a guided workspace for explanation, planning, sequencing, and continuity before whiteboard and presentation tools land.
+              Use the chat layer for session planning, the whiteboard for structure and arrangement, and the briefs view for handoff notes, release plans, and creative direction.
             </p>
           </div>
           <Link href="/app/workspace" className="inline-flex rounded-full bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-            Open workspace
+            Open studio
           </Link>
         </div>
       </section>
@@ -204,9 +204,9 @@ export default async function AppPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <section className="space-y-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Workspace input</p>
-          <h2 className="text-xl font-semibold">Build workspace material</h2>
-          <p className="text-sm text-gray-600">Paste text, upload PDF or slides, add a link, and turn it into a reusable workspace set.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Project input</p>
+          <h2 className="text-xl font-semibold">Build a project brief</h2>
+          <p className="text-sm text-gray-600">Paste lyrics, upload references, add transcripts or links, and turn them into a reusable production workspace.</p>
           <div className="rounded border p-4">
             <CreateForm />
           </div>
@@ -215,8 +215,8 @@ export default async function AppPage() {
         <section className="space-y-4">
           <div className="flex justify-between items-center">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Workspace library</p>
-              <h2 className="text-xl font-semibold">Workspace library</h2>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Project library</p>
+              <h2 className="text-xl font-semibold">Project library</h2>
             </div>
             {decks.length > 0 && (
               <div>
@@ -225,7 +225,7 @@ export default async function AppPage() {
             )}
           </div>
           {decks.length === 0 ? (
-            <div className="rounded border p-6 text-sm text-gray-500">No workspace sets yet. Build one on the left to start organizing your next work block.</div>
+            <div className="rounded border p-6 text-sm text-gray-500">No projects yet. Build one on the left to start organizing your next writing or production block.</div>
           ) : (
             <ul className="divide-y rounded border">
               {decks.map((d) => (
@@ -239,7 +239,7 @@ export default async function AppPage() {
                     </p>
                   </div>
                   <Link href={`/app/deck/${d.id}`} className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50 whitespace-nowrap">
-                    Open workspace set
+                    Open project
                   </Link>
                 </li>
               ))}
@@ -265,24 +265,24 @@ function buildWorkspaceTutorBrief(
   const headline = weakConcept
     ? `Start with ${titleCase(weakConcept)} before browsing everything else.`
     : deckCount > 0
-      ? "Your workspace is ready for a focused pass."
-      : "Create your first workspace set and Mate-E will start building continuity.";
+      ? "Your studio is ready for a focused production pass."
+      : "Create your first project and Singsong-E will start building session continuity.";
 
   const summary = weakConcept
-    ? `Mate-E is prioritizing ${titleCase(weakConcept)} because it still appears in your recent workspace memory${misconception ? ` and is often paired with ${humanizeMisconceptionCategory(misconception).toLowerCase()}` : ""}. A short focused work block will help more than jumping across multiple sets.`
+    ? `Singsong-E is prioritizing ${titleCase(weakConcept)} because it still appears in your recent session memory${misconception ? ` and is often paired with ${humanizeMisconceptionCategory(misconception).toLowerCase()}` : ""}. A short focused production block will help more than jumping across too many ideas at once.`
     : deckCount > 0
-      ? "You have enough material to start a structured work block. As you complete more guided reviews, the workspace will get more specific about what to reinforce next and why."
-      : "Once you add material and complete a few guided checks, Mate-E will start surfacing weak concepts, recovery patterns, and practical next steps here.";
+      ? "You have enough material to start a structured studio block. As you build more sessions, the workspace can get more specific about what needs another pass next."
+      : "Once you add material and work through a few sessions, Singsong-E will start surfacing repeated friction, stronger directions, and practical next steps here.";
 
   const cues = [
     recentFailure
       ? `Recent friction: ${trimText(recentFailure, 88)}`
-      : "No recent failure is dominating the workspace yet.",
+      : "No single production snag is dominating the session yet.",
     recentSuccess
       ? `Recent recovery win: ${trimText(recentSuccess, 88)}`
-      : "Mate-E is still waiting for enough recovery evidence to highlight a recent win.",
+      : "Singsong-E is still waiting for enough session history to highlight a recent win.",
     lowConfidenceStreak > 0
-      ? `You are on a ${lowConfidenceStreak}-session low-confidence streak, so a slower example-first work block is a good default.`
+      ? `You are on a ${lowConfidenceStreak}-session low-confidence streak, so a slower revision-first studio block is a good default.`
       : "Confidence has not shown a prolonged drop recently, so normal pacing is still appropriate.",
   ];
 
@@ -302,14 +302,14 @@ function buildTutorMemoryMoments(
     moments.push(`You recovered this more smoothly in a recent session: ${trimText(studentState.recentSuccesses[0], 92)}`);
   }
   if (studentState?.preferredExplanationStyle) {
-    moments.push(`Mate-E currently sees ${studentState.preferredExplanationStyle.toLowerCase()} explanations as your best fit.`);
+    moments.push(`Singsong-E currently sees ${studentState.preferredExplanationStyle.toLowerCase()} guidance as your best fit.`);
   }
   if (analytics?.dominantMisconception) {
     moments.push(`Most repeated recent friction point: ${humanizeMisconceptionCategory(analytics.dominantMisconception)}.`);
   }
 
   if (moments.length === 0) {
-    moments.push("As you use the workspace more, Mate-E will start recalling hesitation patterns, stronger explanation styles, and faster recovery paths here.");
+    moments.push("As you use the studio more, Singsong-E will start recalling hesitation patterns, stronger directions, and faster recovery paths here.");
   }
 
   return moments.slice(0, 4);

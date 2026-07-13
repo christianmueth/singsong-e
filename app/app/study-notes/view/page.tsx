@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
-import StudyNotesViewClient from "./StudyNotesViewClient";
+import { redirect } from "next/navigation";
 
 export default function StudyNotesViewPage() {
-  return <StudyNotesViewClient />;
+  redirect("/app/workspace");
 }

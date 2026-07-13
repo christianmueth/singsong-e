@@ -44,6 +44,8 @@ type RecentRunRow = {
 };
 
 export default async function ProgressPage() {
+  redirect("/app/workspace");
+
   let clerkUserId: string | null = null;
 
   try {

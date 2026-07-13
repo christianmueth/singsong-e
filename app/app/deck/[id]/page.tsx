@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
 
@@ -46,8 +46,8 @@ export default async function DeckPage({
       </div>
 
       <section className="space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Study</p>
-        <h2 className="text-lg font-semibold">Guided session</h2>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Session</p>
+        <h2 className="text-lg font-semibold">Guided project pass</h2>
         <StudyCarousel
           deckId={deck.id}
           focusConcept={focusConcept}
@@ -57,8 +57,8 @@ export default async function DeckPage({
       </section>
 
       <section className="space-y-3">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Library</p>
-        <h2 className="text-lg font-semibold">Add or refine study material</h2>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Project notes</p>
+        <h2 className="text-lg font-semibold">Add or refine project material</h2>
         <AddCardForm deckId={deck.id} />
         <DeckCardList cards={deck.cards} />
       </section>

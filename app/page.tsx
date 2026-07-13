@@ -74,7 +74,7 @@ export default function Home() {
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-700">Current product surface</p>
           <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">The workspace already supports structured creative sessions.</h2>
           <p className="mt-3 text-sm leading-7 text-slate-700">
-            Today&apos;s shipped surfaces are a persistent workspace, guided chat, visual whiteboard, and presentation planning. They need stronger music-specific behavior, but the public homepage should reflect the intended product now.
+            Today&apos;s shipped surfaces are a persistent workspace, guided planning, visual whiteboard, and creative briefs. The app still needs deeper music-specific behavior, but the public site now stays focused on production work instead of unrelated demos.
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
             <Link href="/app" className="rounded-full border border-emerald-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-emerald-50">
@@ -84,19 +84,19 @@ export default function Home() {
               Whiteboard view
             </Link>
             <Link href="/app/workspace/presentations" className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-50">
-              Presentation view
+              Briefs view
             </Link>
           </div>
         </div>
 
         <div className="rounded-[1.75rem] border border-amber-200 bg-[linear-gradient(135deg,_#fff7ed_0%,_#ffffff_55%,_#fffbeb_100%)] p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">Prototype route</p>
-          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">The alcohol-label prototype is still available, but no longer belongs on the homepage.</h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-700">Creative focus</p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Keep the surface narrow: song ideas, structure, notes, and session continuity.</h2>
           <p className="mt-3 text-sm leading-7 text-slate-700">
-            That route remains useful as a separate demo surface. Keeping it isolated avoids confusing the production domain about what Singsong-E is supposed to be.
+            The app should feel like a studio workspace, not a pile of unrelated prototypes. Public routes now stay centered on project planning, whiteboarding, and deliverable prep.
           </p>
-          <Link href="/label-review" className="mt-5 inline-flex rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-amber-900 hover:bg-amber-50">
-            Open label-review prototype
+          <Link href="/sign-up" className="mt-5 inline-flex rounded-full border border-amber-300 bg-white px-4 py-2 text-sm font-medium text-amber-900 hover:bg-amber-50">
+            Create an account
           </Link>
         </div>
       </section>
