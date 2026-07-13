@@ -7,9 +7,9 @@ export const metadata = {
   title: "Singsong-E",
   description: "Music-production workspace for idea capture, planning, and session continuity.",
   icons: {
-    icon: "/logo.ico",
-    shortcut: "/logo.ico",
-    apple: "/logo.ico",
+    icon: "/singsong-elogo.png",
+    shortcut: "/singsong-elogo.png",
+    apple: "/singsong-elogo.png",
   },
 };
 

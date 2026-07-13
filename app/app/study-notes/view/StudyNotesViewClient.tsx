@@ -38,10 +38,10 @@ export default function StudyNotesViewClient() {
     try {
       const data = JSON.parse(storedData);
       setNotes(data.notes || "");
-      setTitle(data.title || "Study Notes");
+      setTitle(data.title || "Session Brief");
       setSource(data.source || "");
     } catch (err) {
-      console.error("Failed to parse study notes:", err);
+      console.error("Failed to parse session brief:", err);
       router.push("/app");
     } finally {
       setLoading(false);
@@ -66,13 +66,13 @@ export default function StudyNotesViewClient() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">{title}</h1>
-          <p className="text-sm text-gray-500 mt-1">Study source: {source}</p>
+          <p className="text-sm text-gray-500 mt-1">Source material: {source}</p>
         </div>
         <button
           onClick={() => router.push("/app")}
           className="px-4 py-2 border rounded hover:bg-gray-50"
         >
-          ← Back to study workspace
+          ← Back to studio workspace
         </button>
       </div>
 
@@ -80,11 +80,11 @@ export default function StudyNotesViewClient() {
         <button
           onClick={() => {
             navigator.clipboard.writeText(notes);
-            alert("Study notes copied to your clipboard.");
+            alert("Session brief copied to your clipboard.");
           }}
           className="px-4 py-2 border rounded hover:bg-gray-50"
         >
-          📋 Copy study notes
+          📋 Copy session brief
         </button>
         <button
           onClick={() => window.print()}
@@ -94,7 +94,7 @@ export default function StudyNotesViewClient() {
         </button>
       </div>
 
-      <div className="prose prose-sm max-w-none border rounded-lg p-6 bg-white">
+      <div className="prose prose-sm max-w-none rounded-lg border border-slate-200 bg-white p-6">
         <div
           className="markdown-content"
           dangerouslySetInnerHTML={{ __html: markdownToHtml(notes) }}

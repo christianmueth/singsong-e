@@ -61,7 +61,7 @@ export default function CreateForm() {
       const fileInput = form.querySelector<HTMLInputElement>('input[name="file"]');
       const pdfOrPptx = fileInput?.files?.[0];
       if (pdfOrPptx && pdfOrPptx.size > MAX_FILE_SIZE) {
-        throw new Error(`That file is too large (${(pdfOrPptx.size / 1024 / 1024).toFixed(1)}MB). Keep it under 200MB so your study set can be prepared reliably.`);
+        throw new Error(`That file is too large (${(pdfOrPptx.size / 1024 / 1024).toFixed(1)}MB). Keep it under 200MB so your project brief can be prepared reliably.`);
       }
 
       // Clear stale hidden fields from older attempts
@@ -86,12 +86,12 @@ export default function CreateForm() {
           // Upload docs via direct Blob upload to avoid Vercel request body limits (413)
           const sizeMB = f.size / (1024 * 1024);
           const sizeDisplay = sizeMB >= 1 ? `${sizeMB.toFixed(1)}MB` : `${(f.size / 1024).toFixed(0)}KB`;
-          toast.info(`Preparing your study material (${sizeDisplay})...`);
+          toast.info(`Preparing your source material (${sizeDisplay})...`);
           try {
             const blob = await uploadViaBlob(f, "doc");
             fd.append("docUrl", blob.url);
             fd.append("docName", f.name || "document");
-            toast.success("Study material ready. Building your guided set...");
+            toast.success("Source material ready. Building your project assets...");
           } catch (err: any) {
             console.warn("[Client] Blob doc upload failed:", err?.message || err);
             // If the doc is big, we cannot safely fall back to sending it through the API
@@ -137,7 +137,7 @@ export default function CreateForm() {
           toast.info(`Preparing your audio lesson (${sizeDisplay})...`);
           const blob = await uploadViaBlob(videoFile, "audio");
           fd.append("audioUrl", blob.url);
-          toast.success("Audio ready. Turning it into study guidance...");
+          toast.success("Audio ready. Turning it into a production brief...");
         } else if (actualSize > API_BODY_LIMIT) {
           // Upload to Blob for large videos (direct client upload)
           const sizeMB = videoFile.size / (1024 * 1024);
@@ -159,12 +159,12 @@ export default function CreateForm() {
 
           fd.append("videoUrl", blob.url);
           fd.append("videoName", videoFile.name || "video.mp4");
-          toast.success("Video ready. Building study guidance may take a few minutes.");
+          toast.success("Reference video ready. Building your production brief may take a few minutes.");
         } else {
           // Small enough to send directly
           console.log("[Client] Video small enough, sending directly in request");
           fd.append("video", videoFile);
-          toast.info("Reviewing your video and building a guided set...");
+          toast.info("Reviewing your reference media and building project assets...");
         }
       }
 
@@ -172,7 +172,7 @@ export default function CreateForm() {
       if (contentType === "video") {
         // Already shown above for video
       } else {
-        toast.info("Preparing your guided study material...");
+        toast.info("Preparing your project materials...");
       }
 
       // Route to the appropriate API based on mode
@@ -199,7 +199,7 @@ export default function CreateForm() {
         // RunPod serverless can queue jobs; when it doesn't start within our route timeout,
         // the API returns a retryable 503 instead of silently creating fallback content.
         if (res.status === 503 && j?.code === "RUNPOD_IN_QUEUE") {
-          toast.error(`Study generation is briefly queued. Please retry in about 30 to 60 seconds.${tid ? ` (traceId: ${tid})` : ""}`);
+          toast.error(`Generation is briefly queued. Please retry in about 30 to 60 seconds.${tid ? ` (traceId: ${tid})` : ""}`);
           return;
         }
 
@@ -218,7 +218,7 @@ export default function CreateForm() {
         }
 
         if (res.status === 504) {
-          toast.error(`Preparing this study set took too long. Please retry in a moment.${tid ? ` (traceId: ${tid})` : ""}`);
+          toast.error(`Preparing this project took too long. Please retry in a moment.${tid ? ` (traceId: ${tid})` : ""}`);
           return;
         }
 
@@ -226,24 +226,23 @@ export default function CreateForm() {
       }
 
       if (generationMode === "notes") {
-        // For study notes, show the result in a new window or redirect to a notes viewer
+        // For project briefs, store the generated markdown and open the brief viewer.
         const data = await res.json();
         if (data.success && data.notes) {
-          // Store notes in sessionStorage and redirect to a viewer page
           sessionStorage.setItem("latestStudyNotes", JSON.stringify(data));
-          toast.success("Your study overview is ready.");
+          toast.success("Your session brief is ready.");
           window.location.href = "/app/study-notes/view";
         } else {
-          throw new Error("We couldn't prepare the study overview.");
+          throw new Error("We couldn't prepare the session brief.");
         }
       } else {
-        // For flashcards, use the existing redirect logic
+        // For idea cards, use the existing redirect logic.
         const location = res.headers.get("Location");
         if (location) {
-          toast.success("Your guided review set is ready.");
+          toast.success("Your idea cards are ready.");
           window.location.href = location;
         } else {
-          toast.success("Your study set is ready.");
+          toast.success("Your project cards are ready.");
           window.location.reload();
         }
       }
@@ -251,7 +250,7 @@ export default function CreateForm() {
       if (err?.name === "AbortError") {
         toast.error("This is taking longer than expected. Please retry, or use a smaller file or direct audio upload.");
       } else {
-        toast.error(err?.message || "We couldn't prepare your study material right now.");
+        toast.error(err?.message || "We couldn't prepare your project material right now.");
       }
     } finally {
       setPending(false);
@@ -262,7 +261,7 @@ export default function CreateForm() {
     <form onSubmit={handleSubmit} className="space-y-4">
       {/* Generation mode selector */}
       <div>
-        <label className="text-sm font-medium">What would you like to build for this learning space?</label>
+        <label className="text-sm font-medium">What would you like to build for this music project?</label>
         <div className="mt-2 flex gap-3">
           <button
             type="button"
@@ -273,8 +272,8 @@ export default function CreateForm() {
                 : "bg-white text-gray-700 border-gray-300 hover:border-gray-400"
             }`}
           >
-            📇 Guided review
-            <p className="text-xs mt-1 opacity-75">Build a guided review set</p>
+            🎛️ Idea cards
+            <p className="text-xs mt-1 opacity-75">Break the project into actionable creation cards</p>
           </button>
           <button
             type="button"
@@ -285,17 +284,17 @@ export default function CreateForm() {
                 : "bg-white text-gray-700 border-gray-300 hover:border-gray-400"
             }`}
           >
-            📝 Study Notes
-            <p className="text-xs mt-1 opacity-75">Build a study overview with key ideas</p>
+            📝 Session brief
+            <p className="text-xs mt-1 opacity-75">Create a structured production brief with key takeaways</p>
           </button>
         </div>
       </div>
 
       <div>
-        <label className="text-sm font-medium">Learning space title <span className="text-red-500">*</span></label>
+        <label className="text-sm font-medium">Project title <span className="text-red-500">*</span></label>
         <input 
           name="title" 
-          placeholder="Photosynthesis review" 
+          placeholder="Midnight drive synthwave single" 
           className="w-full border rounded p-2" 
           required 
           minLength={3}
@@ -306,27 +305,27 @@ export default function CreateForm() {
       {/* Guided-review size selector - only show for guided review mode */}
       {generationMode === "flashcards" && (
         <div>
-          <label className="text-sm font-medium">How much guided review do you want?</label>
+          <label className="text-sm font-medium">How many idea cards do you want?</label>
           <select
             className="mt-1 w-full border rounded p-2 bg-white"
             value={cardCount}
             onChange={(e) => setCardCount(Number(e.target.value))}
           >
-            <option value={10}>10 prompts</option>
-            <option value={15}>15 prompts</option>
-            <option value={20}>20 prompts (recommended)</option>
-            <option value={30}>30 prompts</option>
-            <option value={50}>50 prompts</option>
-            <option value={75}>75 prompts</option>
-            <option value={100}>100 prompts (slower)</option>
+            <option value={10}>10 cards</option>
+            <option value={15}>15 cards</option>
+            <option value={20}>20 cards (recommended)</option>
+            <option value={30}>30 cards</option>
+            <option value={50}>50 cards</option>
+            <option value={75}>75 cards</option>
+            <option value={100}>100 cards (slower)</option>
           </select>
-          <p className="text-xs text-gray-500 mt-1">Longer review sets take more time to prepare.</p>
+          <p className="text-xs text-gray-500 mt-1">Larger card sets take more time to prepare.</p>
         </div>
       )}
 
       {/* Content type selector */}
       <div>
-        <label className="text-sm font-medium">Study material type</label>
+        <label className="text-sm font-medium">Source material type</label>
         <select
           className="mt-1 w-full border rounded p-2 bg-white"
           value={contentType}
@@ -356,17 +355,17 @@ export default function CreateForm() {
             }
           }}
         >
-          <option value="url">Website URL</option>
-          <option value="text">Paste text</option>
-          <option value="pdf">Upload PPTX or PDF</option>
-          <option value="subtitle">Upload subtitles (SRT/VTT)</option>
-          <option value="video">Upload video file</option>
+          <option value="url">Reference URL</option>
+          <option value="text">Lyrics or notes</option>
+          <option value="pdf">Upload PDF or deck</option>
+          <option value="subtitle">Captions or transcript</option>
+          <option value="video">Audio or video reference</option>
         </select>
       </div>
 
       {/* URL input */}
       <div className={contentType === "url" ? "" : "hidden"}>
-        <label className="text-sm font-medium">Website URL</label>
+        <label className="text-sm font-medium">Reference URL</label>
         <div className="flex gap-2 items-stretch">
           <input
             ref={urlRef}
@@ -393,12 +392,12 @@ export default function CreateForm() {
             Paste
           </button>
         </div>
-        <p className="text-xs text-gray-500 mt-1">Paste a website URL. For videos, upload audio or video files, or add captions.</p>
+        <p className="text-xs text-gray-500 mt-1">Paste a song reference, artist interview, moodboard, release plan, or any page that should shape the project.</p>
       </div>
 
       {/* Text input */}
       <div className={contentType === "text" ? "" : "hidden"}>
-        <label className="text-sm font-medium">Paste text</label>
+        <label className="text-sm font-medium">Paste lyrics, notes, or a concept dump</label>
         <div className="space-y-2">
           <textarea
             ref={textRef}
@@ -406,7 +405,7 @@ export default function CreateForm() {
             rows={6}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Paste study material here..."
+            placeholder="Paste lyrics, production notes, arrangement ideas, or a rough creative brief here..."
             className="w-full border rounded p-2"
           />
           <div className="flex gap-2">
@@ -438,7 +437,7 @@ export default function CreateForm() {
 
       {/* PDF/PPTX */}
       <div className={contentType === "pdf" ? "" : "hidden"}>
-        <label className="text-sm font-medium">Upload PPTX or PDF</label>
+        <label className="text-sm font-medium">Upload PDF or deck</label>
         <div className="flex items-center gap-2">
           <input
             ref={fileRef}
@@ -477,12 +476,12 @@ export default function CreateForm() {
             Clear
           </button>
         </div>
-        <p className="text-xs text-gray-500">Maximum file size: 200MB. For larger files, paste the most important sections as text.</p>
+        <p className="text-xs text-gray-500">Maximum file size: 200MB. Use this for pitch decks, session docs, moodboards, lyric packets, or structured briefs.</p>
       </div>
 
       {/* Subtitles */}
       <div className={contentType === "subtitle" ? "" : "hidden"}>
-        <label className="text-sm font-medium">Upload subtitle file (SRT/VTT)</label>
+        <label className="text-sm font-medium">Upload captions or transcript (SRT/VTT)</label>
         <div className="flex items-center gap-2">
           <input
             ref={subtitleRef}
@@ -518,18 +517,18 @@ export default function CreateForm() {
             Clear
           </button>
         </div>
-        <p className="text-xs text-gray-500">Upload a subtitle file (.srt or .vtt) from your source.</p>
+        <p className="text-xs text-gray-500">Use transcripts from demos, artist references, interviews, or your own recorded sessions.</p>
       </div>
 
       {/* Video upload (server may disable) */}
       <div className={contentType === "video" ? "" : "hidden"}>
-        <label className="text-sm font-medium">Upload video or audio file</label>
+        <label className="text-sm font-medium">Upload audio or video reference</label>
         
         {/* Warning banner */}
         <div className="mb-2 border-l-4 border-orange-500 bg-orange-50 p-3 rounded">
-          <p className="text-sm font-semibold text-orange-800">⚠️ Uploads are slower and cost the website API credits</p>
+          <p className="text-sm font-semibold text-orange-800">⚠️ Media analysis is slower and uses more generation credits</p>
           <p className="text-xs text-orange-700 mt-1">
-            Processing can take a few minutes. Uploading audio (mp3/m4a) is usually faster than video.
+            Processing can take a few minutes. Uploading audio (mp3/m4a) is usually faster than full video.
           </p>
         </div>
         
@@ -574,8 +573,8 @@ export default function CreateForm() {
         {pending 
           ? "Preparing..." 
           : generationMode === "flashcards" 
-            ? "Build guided review" 
-            : "Build study notes"}
+            ? "Build idea cards" 
+            : "Build session brief"}
       </button>
     </form>
   );

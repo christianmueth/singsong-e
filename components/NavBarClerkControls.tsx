@@ -11,13 +11,13 @@ export default function NavBarClerkControls() {
     <>
       <SignedIn>
         <Link href="/app" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
-          Study
+          Studio
         </Link>
         <Link href="/app/workspace" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
-          Workspace
+          Create
         </Link>
         <Link href="/app/progress" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
-          Progress
+          Flow
         </Link>
       </SignedIn>
 

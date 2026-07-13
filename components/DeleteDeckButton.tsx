@@ -9,21 +9,21 @@ export default function DeleteDeckButton({ deckId }: { deckId: string }) {
 
   function onAskDelete() {
     if (busy) return;
-    toast("Remove this learning space?", {
-      description: "This removes the study set and everything inside it.",
+    toast("Remove this project?", {
+      description: "This removes the project workspace and everything inside it.",
       action: {
         label: "Remove",
         onClick: async () => {
           setBusy(true);
-          const t = toast.loading("Removing learning space...");
+          const t = toast.loading("Removing project...");
           try {
             const res = await fetch(`/api/deck/${deckId}`, { method: "DELETE" });
-            if (!res.ok) throw new Error("We couldn't remove this learning space.");
-            toast.success("Learning space removed");
+            if (!res.ok) throw new Error("We couldn't remove this project.");
+            toast.success("Project removed");
             router.push("/app");
             router.refresh();
           } catch (e: any) {
-            toast.error(e?.message || "We couldn't remove this learning space.");
+            toast.error(e?.message || "We couldn't remove this project.");
             setBusy(false);
           } finally {
             toast.dismiss(t);
@@ -41,7 +41,7 @@ export default function DeleteDeckButton({ deckId }: { deckId: string }) {
       disabled={busy}
       className="px-3 py-1.5 rounded bg-red-600 text-white disabled:opacity-60"
     >
-      {busy ? "Removing..." : "Remove set"}
+      {busy ? "Removing..." : "Remove project"}
     </button>
   );
 }

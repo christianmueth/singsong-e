@@ -13,7 +13,7 @@ export default function HomeClerkAuthControls({ nextTarget }: { nextTarget: stri
           signInForceRedirectUrl={nextTarget}
         >
           <button className="rounded-full bg-black px-6 py-3 text-sm font-medium text-white hover:opacity-90">
-            Start guided study
+            Start creating
           </button>
         </SignUpButton>
         <SignInButton
@@ -32,7 +32,7 @@ export default function HomeClerkAuthControls({ nextTarget }: { nextTarget: stri
           href="/app"
           className="rounded-full bg-black px-6 py-3 text-sm font-medium text-white hover:opacity-90"
         >
-          Open study workspace
+          Open studio workspace
         </Link>
       </SignedIn>
     </>
