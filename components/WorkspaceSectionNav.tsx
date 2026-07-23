@@ -1,9 +1,9 @@
 import Link from "next/link";
 
 const items = [
-  { href: "/app/workspace", label: "Studio hub" },
-  { href: "/app/workspace/whiteboard", label: "Whiteboard" },
+  { href: "/app/workspace", label: "Studio" },
   { href: "/app/workspace/presentations", label: "Briefs" },
+  { href: "/app/workspace/tools", label: "Premium" },
 ];
 
 export default function WorkspaceSectionNav({ currentPath }: { currentPath: string }) {

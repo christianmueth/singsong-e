@@ -1,4 +1,6 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
+
+export const hasDatabaseUrl = Boolean(process.env.DATABASE_URL);
 
 declare global {
   // eslint-disable-next-line no-var
@@ -12,29 +14,9 @@ export const prisma =
 if (process.env.NODE_ENV !== "production") global.prisma = prisma;
 
 function createPrismaClient(): PrismaClient {
-  try {
-    const runtimeRequire = eval("require") as NodeRequire;
-    const { PrismaClient: RuntimePrismaClient } = runtimeRequire("@prisma/client") as {
-      PrismaClient: new (options: { log: string[] }) => PrismaClient;
-    };
-
-    return new RuntimePrismaClient({
-      log: ["warn", "error"],
-    });
-  } catch (error) {
-    const message = error instanceof Error && error.message
-      ? error.message
-      : "@prisma/client is unavailable";
-
-    return new Proxy(
-      {},
-      {
-        get() {
-          throw new Error(`Prisma client is unavailable in this environment: ${message}`);
-        },
-      }
-    ) as PrismaClient;
-  }
+  return new PrismaClient({
+    log: ["warn", "error"],
+  });
 }
 
 export function isMissingUserTableError(error: unknown) {
@@ -69,5 +51,28 @@ export async function safeUpsertUser<T extends Prisma.UserSelect>(clerkUserId: s
       return null;
     }
     throw error;
+  }
+}
+
+export async function safeGetUserByClerkId<T extends Prisma.UserSelect>(params: {
+  clerkUserId: string;
+  select: T;
+  createIfMissing?: boolean;
+  logLabel?: string;
+}) {
+  const { clerkUserId, select, createIfMissing = false, logLabel = "[db]" } = params;
+
+  try {
+    if (createIfMissing) {
+      return await safeUpsertUser(clerkUserId, select);
+    }
+
+    return await prisma.user.findUnique({
+      where: { clerkUserId },
+      select,
+    });
+  } catch (error) {
+    console.error(`${logLabel} User lookup failed:`, error);
+    return null;
   }
 }

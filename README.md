@@ -1,209 +1,212 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Singsong-E
 
-## Product Architecture
+Singsong-E is a Next.js music studio for drafting songs, editing session details, previewing audio ideas, and exporting deliverables from one workspace. The core flow is:
 
-Mate-E is a reasoning-time search/planning system, not a single-pass chatbot wrapper.
+1. Generate a structured song draft from a prompt.
+2. Edit lyrics, arrangement, production notes, and mix notes in one screen.
+3. Import or generate audio, trim it, add fades and markers, and export the result.
 
-Product positioning: Mate-E is a replay-governed adaptive tutoring platform. It uses LLMs for tutoring, persistent student-state modeling for personalization, and MuZero/LightZero-inspired replay and value evaluation to improve tutoring decisions under strict governance.
+The live product entry points are the landing page at `/` and the studio at `/app/workspace`.
 
-Current production truth: tutoring uses a bounded heuristic world model by default, plus a Muon-style helper loop and replay-governed reranking. A LightZero-trained world model can now be loaded into the live scorer through `TUTORING_LIGHTZERO_ARTIFACT_PATH`, but LightZero is not in the serving path unless that artifact is explicitly configured.
+## What the Project Includes
 
-Avoid claiming that the product is already a full autonomous MuZero agent. The correct claim is that the product uses MuZero-style principles such as policy priors, candidate actions, value estimation, replay, and governed rollout evaluation.
+- Song draft generation through `/api/workspace/song-studio`
+- Studio editing UI in `components/PremiumMusicStudio.tsx`
+- Optional real audio generation through `/api/workspace/music-generate`
+- Built-in synthetic fallback behavior so the studio is still demoable without external music infrastructure
+- Optional Clerk auth, Prisma persistence, and Stripe billing for premium flows
 
-The implementation contract for that architecture lives in `docs/REASONING_ENGINE_ARCHITECTURE.md`.
+## Stack
 
-The student-facing product roadmap and bounded feature rollout plan live in `docs/PRODUCT_FEATURE_MAP.md`.
+- Next.js 15 App Router
+- React 19
+- TypeScript
+- Prisma
+- Clerk
+- Stripe
+- External music generation provider support, including RunPod-style endpoints
 
-The visual companion to that roadmap lives in `docs/VISUAL_PRODUCT_ARCHITECTURE_MAP.md`.
+## Local Setup
 
-Two repo rules follow from that contract:
-
-- App and frontend code only interact with stable product APIs and shared contracts.
-- Research code, training artifacts, notebooks, and dormant experiments are not product dependencies.
-
-Adaptive capability changes are also governed by an explicit review and rollout doctrine. Contributors should read `CONTRIBUTING.md` and `docs/ADAPTIVE_CHANGE_REVIEW.md` before changing adaptive behavior or authority.
-
-Real adaptive shadow telemetry exports are operationalized in `docs/SHADOW_EXPORT_WORKFLOW.md`.
-
-Recurring post-launch replay, shadow, drift, and recovery monitoring is defined in `docs/OPERATIONAL_REVIEW_CADENCE.md`.
-
-Pre-launch deployment verification is defined in `docs/GO_LIVE_CHECKLIST.md`.
-
-The executable weekly governance bundle can be generated with `npm run reasoning:report:weekly`.
-
-## Deployment Posture
-
-The current production posture is:
-
-- `TUTORING_ADAPTIVE_RERANK_SHADOW=1`
-- `TUTORING_ADAPTIVE_RERANK_ENABLED=0`
-- `TUTORING_LIGHTZERO_ARTIFACT_PATH=<optional path to offline-trained LightZero world-model artifact JSON>`
-- `INTERNAL_OPERATOR_CLERK_USER_IDS=<comma-separated Clerk user ids for replay/governance access>`
-
-That means the website ships as a complete tutoring product with live adaptive shadow scoring, while heuristic tutoring remains authoritative until replay evidence justifies a bounded trial.
-
-The replay console and governance APIs are intended to remain internal-only. In production, operator access is restricted by `INTERNAL_OPERATOR_CLERK_USER_IDS`.
-
-Deployable product features now include:
-
-- AI tutoring and hints
-- student-state memory
-- misconception tracking
-- recovery tracking
-- replay analytics
-- adaptive shadow scoring
-- readiness dashboard
-- exportable shadow datasets
-
-Full MCTS or autonomous planner authority is intentionally not yet authoritative in the live product.
-
-## Getting Started
-
-First, run the development server:
+### 1. Install dependencies
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`postinstall` runs `prisma generate` automatically.
 
-## Alcohol Label Review Prototype
+### 2. Create `.env.local`
 
-The standalone treasury take-home prototype lives at `/label-review`.
+Use the smallest configuration that matches the demo you want to run.
 
-What it does:
+Minimal local studio setup:
 
-- uploads PNG, JPG, or PDF alcohol labels
-- accepts application metadata as JSON
-- extracts candidate fields from the label
-- compares brand name, class/type, ABV, proof, net contents, and government warning
-- supports reviewing multiple labels in a single submission session by pairing uploaded files with a JSON array of application objects
-- includes bundled sample scenarios for fast reviewer evaluation
-
-Architecture:
-
-- Extraction: convert a label image or PDF into candidate structured fields.
-- Deterministic validation: compare extracted values against submitted application data using normalization, fuzzy matching, numeric comparison, and government warning rules.
-- Reviewer experience: present overall verdicts, side-by-side application vs. extracted values, confidence cues, and manual-review states.
-
-The intent is to keep the model in the extraction layer while letting deterministic rules drive the actual review outcome.
-
-Environment notes:
-
-- `OPENAI_API_KEY` enables image-based review for PNG/JPG and structured extraction for PDFs
-- searchable PDFs can still be reviewed without `OPENAI_API_KEY` using local text extraction plus heuristic validation
-- in production, the model-backed extraction layer could be replaced with local OCR services or Azure-hosted models depending on agency network requirements
-- the prototype is intentionally standalone and does not integrate with COLA, auth, or long-term storage
-
-Local smoke test:
-
-1. Start the app:
-
-```bash
-npm start
+```env
+OPENAI_API_KEY=your_openai_key
 ```
 
-2. In another terminal, run:
+Notes:
 
-```bash
-npm run label-review:smoketest
+- `OPENAI_API_KEY` improves song-draft generation, but the app still has a fallback draft builder if the model call fails.
+- No database is required for the simplest local demo if you do not enable Clerk auth.
+- No external music provider is required for the simplest local demo because the studio can fall back to a synthetic preview flow.
+
+Optional auth and persistence:
+
+```env
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
+CLERK_SECRET_KEY=your_clerk_secret_key
+DATABASE_URL=your_database_url
 ```
 
-Optional deployed target:
+Optional premium billing:
 
-```bash
-npm run label-review:smoketest -- --base "https://YOUR_DEPLOYED_DOMAIN"
+```env
+STRIPE_SECRET_KEY=your_stripe_secret_key
+STRIPE_WEBHOOK_SECRET=your_stripe_webhook_secret
+STRIPE_PREMIUM_PRICE_ID=your_stripe_price_id
+NEXT_PUBLIC_APP_URL=http://localhost:3000
 ```
 
-Optional full-file review with a real label fixture:
+Optional real music generation provider:
 
-```bash
-npm run label-review:smoketest -- --file "C:\path\to\label.pdf"
+```env
+MUSIC_GENERATION_ENDPOINT=https://your-provider-endpoint
+MUSIC_GENERATION_API_KEY=your_provider_key
 ```
 
-The default smoke test verifies the public `/label-review` page and the `/api/label-review` validation contract without requiring a local fixture file. If you pass `--file`, it will also submit that real PNG, JPG, or PDF label to the live API.
+RunPod-style configuration is also supported:
 
-Local validation note:
+```env
+MUSIC_GENERATION_ENDPOINT_ID=your_runpod_endpoint_id
+RUNPOD_API_KEY=your_runpod_api_key
+MUSIC_GENERATION_USE_RUN=1
+MUSIC_GENERATION_TIMEOUT_MS=180000
+MUSIC_GENERATION_POLL_MS=1500
+```
 
-- In local testing on this machine, the bundled `perfect-match.png` sample completed a successful review in about 3.4 seconds. This is an anecdotal sample result, not a performance guarantee.
-
-## What I Prioritized
-
-- A reviewer-centered workflow over backend integration.
-- Clear pass, manual-review, and reject states over pretending the model is always certain.
-- Fast local handling for searchable PDFs before falling back to AI-assisted extraction.
-- A standalone architecture so the extraction layer can be swapped later without changing the review UI.
-
-## Known Limitations
-
-- PNG and JPG review currently depend on an OpenAI-compatible vision endpoint, which may be unsuitable in restricted government networks without a local model or approved internal service.
-- The government warning check is strict about text and the all-caps `GOVERNMENT WARNING:` heading, but typography verification was intentionally deferred because reliable font-weight and sizing analysis requires image-layout processing beyond the scope of this prototype.
-- The UI is designed for fast human review, but it does not currently measure or guarantee sub-5-second latency across all environments.
-- No COLA workflow integration, persistence, or federal deployment controls are included in this prototype by design.
-
-## Production Considerations
-
-- Replace or augment the current image OCR path with an internal OCR or vision service that can run in restricted network environments.
-- Add explicit timing telemetry so performance claims are measured rather than inferred.
-- Expand validation rules for beverage-specific requirements such as imports, bottler address, and class-specific ABV exceptions.
-- Add operator audit logs, retention policies, and a structured human-review queue before treating the tool as more than a proof of concept.
-
-## Flashcards Local Smoketest
-
-Run this to verify RunPod output is parseable (bypasses auth using `FLASHCARDS_TEST_KEY`).
-
-1) Terminal A:
+### 3. Start the app
 
 ```bash
 npm run dev
 ```
 
-2) Terminal B:
+Open `http://localhost:3000`.
+
+## How to Run the Project
+
+### Fastest demo path
+
+If you want the shortest path to a working demo:
+
+1. Add `OPENAI_API_KEY` to `.env.local`.
+2. Run `npm install`.
+3. Run `npm run dev`.
+4. Open `http://localhost:3000/app/workspace`.
+5. Enter a song type and creative direction.
+6. Generate a draft and use the built-in editor.
+
+This path does not require Clerk, Stripe, Prisma migrations, or a live music-generation backend.
+
+### Full local feature path
+
+If you want auth, premium state, and cloud-backed user data:
+
+1. Add Clerk keys.
+2. Add `DATABASE_URL`.
+3. Run your Prisma migrations.
+4. Add Stripe keys if you want to exercise premium checkout.
+5. Add music provider settings if you want real audio generation instead of the synthetic fallback.
+
+## Sample Data
+
+No seed dataset is required to evaluate the main studio flow.
+
+- For prompt-to-draft testing, type any song request such as `cinematic synth-pop anthem for a late-night drive`.
+- For audio editing, upload any short local audio file into the workspace.
+- For provider-free demos, use the built-in synthetic preview path instead of configuring an external music endpoint.
+
+Suggested evaluator prompts:
+
+- `moody alt-pop song about missing the last train home`
+- `uplifting summer house track for a rooftop party`
+- `dark trap anthem with a sparse hook and dramatic chorus`
+
+## Useful Commands
 
 ```bash
-set FLASHCARDS_TEST_KEY=localtest
-npm run flashcards:smoketest -- --text "Water expands when it freezes..."
+npm run dev
+npm run build
+npm run start
 ```
 
-PowerShell equivalent:
+The repo also contains legacy smoketest and research scripts, but they are not required to run the main Singsong-E studio experience.
 
-```powershell
-$env:FLASHCARDS_TEST_KEY = "localtest"
-npm run flashcards:smoketest -- --text "Water expands when it freezes..."
-```
+## Key Technical Decisions
 
-To test a deployed endpoint (including YouTube URL → transcript → flashcards):
+### 1. Keep the product centered on one studio surface
 
-```powershell
-$env:FLASHCARDS_TEST_KEY = "localtest"
-npm run flashcards:smoketest -- --base "https://YOUR_DEPLOYED_DOMAIN" --url "https://www.youtube.com/watch?v=VIDEO_ID" --cards 10
-```
+The repo previously contained multiple overlapping narratives. The product-facing decision was to center the experience on a single music workspace instead of presenting unrelated experiments as the main story.
 
-Confirm the response shows `origin="youtube"` and includes `timings` like `supadata_ms`, `llm_flashcards_ms`, and `total_ms`.
+### 2. Preserve graceful fallback behavior
 
-If the AI endpoint is misbehaving, the response will include an error code like `AI_NO_FLASHCARDS`.
+Two fallback choices make the project easier to evaluate:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Song drafting falls back to a deterministic draft builder if the LLM path fails.
+- Audio generation can fall back to a synthetic preview path when no external provider is configured.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+That means judges can still run and inspect the core workflow without reproducing the full production stack.
 
-## Learn More
+### 3. Make premium infrastructure optional, not blocking
 
-To learn more about Next.js, take a look at the following resources:
+Clerk, Prisma, and Stripe support the premium workflow, but they are not required to understand or test the main studio interaction loop. This keeps the evaluation path short while preserving a realistic growth path for the product.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## How GPT-5.6 and Codex Were Used
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+This project was developed with explicit AI-assisted iteration, and that should be evaluated as part of the implementation quality.
 
-## Deploy on Vercel
+### Where Codex accelerated the workflow
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- Converting product ideas into working route handlers and typed UI flows faster than manual boilerplate authoring
+- Tightening API contracts and fallback behavior around song drafting and music-generation integration
+- Refactoring product messaging so the repo story matches the actual shipped experience
+- Speeding up repetitive implementation work such as wiring requests, shaping payloads, and revising setup documentation
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Where key decisions were made by the team, not delegated blindly
+
+- Choosing to make the studio the primary product surface
+- Deciding that fallback behavior was essential for judge-friendly local evaluation
+- Keeping auth, billing, and real provider integrations optional so setup stays practical
+- Defining the product constraint that generated content should remain original rather than imitate named artists or copyrighted songs
+
+### How GPT-5.6 was used
+
+- Rapidly exploring product framing and workflow options
+- Stress-testing prompt design for structured song-draft output
+- Comparing implementation approaches before committing to the simpler studio-first architecture
+- Helping turn rough product intent into concrete acceptance criteria for routes and UI behavior
+
+### How Codex was used
+
+- Implementing and iterating on code changes inside the repository
+- Refactoring existing code toward a clearer, runnable product path
+- Updating project documentation so setup and judging criteria are explicit
+- Accelerating debugging and integration passes across frontend and backend slices
+
+The important point is that AI assistance increased iteration speed, but the core product decisions, fallback strategy, and evaluation path were still intentionally chosen and constrained.
+
+## Evaluation Notes for Judges
+
+The best way to evaluate Singsong-E locally is to focus on the studio at `/app/workspace`.
+
+What to check:
+
+- Can a user go from prompt to structured song draft quickly?
+- Is the editing surface coherent enough to support real iteration?
+- Does the project remain usable even when optional infrastructure is absent?
+- Are the integration boundaries for auth, billing, and music generation clear and practical?
+
+## Project Status
+
+Singsong-E is currently best understood as a focused music-studio product with optional premium and provider-backed extensions, not as a generic multi-experiment sandbox.

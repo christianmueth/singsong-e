@@ -141,9 +141,6 @@ export default function StudyCarousel({
   const [coachLoading, setCoachLoading] = useState(false);
   const [coachResult, setCoachResult] = useState<TutoringGuideResponse | null>(null);
   const [policySummary, setPolicySummary] = useState<StrategyPolicySummary | null>(null);
-  const [xpToday, setXpToday] = useState(0);
-  const [goal, setGoal] = useState(50);
-  const [celebrated, setCelebrated] = useState(false);
   const [sessionEvents, setSessionEvents] = useState<SessionEvent[]>([]);
   const [sessionComplete, setSessionComplete] = useState(false);
   const router = useRouter();
@@ -164,20 +161,13 @@ export default function StudyCarousel({
     try {
       const studyUrl = new URL(`/api/deck/${deckId}/study`, window.location.origin);
       if (focusConcept) studyUrl.searchParams.set("concept", focusConcept);
-      const [qRes, meRes] = await Promise.all([
-        fetch(studyUrl.toString(), { cache: "no-store" }),
-        fetch(`/api/me`, { cache: "no-store" }),
-      ]);
+      const qRes = await fetch(studyUrl.toString(), { cache: "no-store" });
       const qJson = qRes.ok ? await safeJson(qRes) : null;
-      const meJson = meRes.ok ? await safeJson(meRes) : null;
 
       setQueue(Array.isArray(qJson?.cards) ? qJson.cards : []);
-      setIdx(0); setShowBack(false); setCelebrated(false); setAnswerDraft(""); setCoachResult(null); setPolicySummary(null); setSessionEvents([]); setSessionComplete(false);
-      setXpToday(Number(meJson?.xpToday ?? 0));
-      setGoal(Number(meJson?.dailyGoal ?? 50));
+      setIdx(0); setShowBack(false); setAnswerDraft(""); setCoachResult(null); setPolicySummary(null); setSessionEvents([]); setSessionComplete(false);
 
       if (!qRes.ok) toast.error("We couldn't prepare your project session right now.");
-      if (!meRes.ok) toast.error("We couldn't load today's session progress right now.");
     } catch (error: unknown) {
       toast.error(getErrorMessage(error, "We couldn't load this project session right now.")); setQueue([]);
     } finally { setLoading(false); }
@@ -293,7 +283,6 @@ export default function StudyCarousel({
 
   const mark = useCallback(async (rating: "again" | "good" | "easy") => {
     if (!current) return;
-    const gain = rating === "easy" ? 5 : rating === "good" ? 3 : 1;
     const coachingContext = buildCoachingContext(current, answerDraft, coachResult);
     const recovered = !!coachingContext && rating !== "again";
     try {
@@ -322,24 +311,14 @@ export default function StudyCarousel({
       setQueue(next); setShowBack(false); if (idx >= next.length) setIdx(Math.max(0, next.length - 1));
       setAnswerDraft(""); setCoachResult(null); setPolicySummary(null);
 
-      toast.success(rating === "easy" ? "Strong finish. +5 XP" : rating === "good" ? "Nice progress. +3 XP" : "Good catch. +1 XP");
+      toast.success(rating === "easy" ? "Strong finish." : rating === "good" ? "Nice progress." : "Good catch.");
       if (coachingContext) {
         toast.message(recovered ? "The copilot recorded that this guidance step helped." : "The copilot recorded that this section still needs another pass.");
       }
 
-      const newXP = xpToday + gain; setXpToday(newXP);
-      if (!celebrated && goal && newXP >= goal) {
-        setCelebrated(true);
-        try {
-          const confetti = (await import("canvas-confetti")).default;
-          confetti({ particleCount: 120, spread: 70, origin: { y: 0.6 } });
-        } catch { /* confetti optional */ }
-        toast.success("Daily creation goal reached! 🎉");
-      }
-
       if (next.length === 0) { setSessionComplete(true); toast.success("Project pass complete 🎉"); }
     } catch (error: unknown) { toast.error(getErrorMessage(error, "We couldn't save that project step.")); }
-  }, [answerDraft, celebrated, coachResult, current, goal, idx, queue, xpToday]);
+  }, [answerDraft, coachResult, current, idx, queue]);
 
   async function coachCurrentCard() {
     if (!current) return;
@@ -477,8 +456,6 @@ export default function StudyCarousel({
       </div>
     );
   }
-
-  const pctDaily = Math.max(0, Math.min(100, Math.round((xpToday / (goal || 50)) * 100)));
   const card = current!;
 
   return (
@@ -498,14 +475,6 @@ export default function StudyCarousel({
           </div>
         </div>
       ) : null}
-
-      <div>
-        <div className="text-xs text-gray-600 mb-1">Daily creation goal: {xpToday}/{goal} XP</div>
-        <div className="h-2 w-full bg-gray-200 rounded">
-          <div className="h-2 bg-black rounded" style={{ width: `${pctDaily}%` }} />
-        </div>
-      </div>
-
       <div className="rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 via-white to-cyan-50 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-3xl">

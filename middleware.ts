@@ -11,6 +11,7 @@ const isPublicRoute = createRouteMatcher([
   "/privacy-policy(.*)",
   "/sign-in(.*)",
   "/sign-up(.*)",
+  "/api/stripe/webhook(.*)",
   "/api/label-review(.*)",
   "/api/workspace/presentation-plan(.*)",
   "/api/workspace/whiteboard-assist(.*)",
@@ -46,6 +47,13 @@ const middleware = hasClerkEnv
       //   x-flashcards-test-key: <FLASHCARDS_TEST_KEY>
       const testKey = process.env.FLASHCARDS_TEST_KEY;
       const path = request.nextUrl.pathname;
+
+      if (path === "/app") {
+        const url = request.nextUrl.clone();
+        url.pathname = "/app/workspace";
+        return NextResponse.redirect(url);
+      }
+
       if (
         testKey &&
         (path.startsWith("/api/flashcards") ||

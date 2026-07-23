@@ -4,29 +4,30 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { SignedIn, SignedOut, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
-import UserStatsPill from "@/components/UserStatsPill";
+
+const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 export default function NavBarClerkControls() {
+  if (!hasClerkEnv) {
+    return null;
+  }
+
   return (
     <>
       <SignedIn>
-        <Link href="/app" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
+        <Link href="/app/workspace" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
           Studio
         </Link>
-        <Link href="/app/workspace" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
-          Create
-        </Link>
-        <Link href="/app/progress" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
-          Flow
+        <Link href="/app/workspace/tools" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
+          Premium
         </Link>
       </SignedIn>
 
-      <Suspense fallback={<SignedOutAuthButtons nextTarget="/app" />}>
+      <Suspense fallback={<SignedOutAuthButtons nextTarget="/app/workspace" />}>
         <SignedOutAuthButtonsFromLocation />
       </Suspense>
 
       <SignedIn>
-        <UserStatsPill />
         <UserButton afterSignOutUrl="/" />
       </SignedIn>
     </>
@@ -68,7 +69,7 @@ function buildAuthRedirectTarget(
 
 function normalizeNextTarget(value: string | null | undefined) {
   const trimmed = String(value || "").trim();
-  if (!trimmed.startsWith("/")) return "/app";
-  if (trimmed.startsWith("//")) return "/app";
+  if (!trimmed.startsWith("/")) return "/app/workspace";
+  if (trimmed.startsWith("//")) return "/app/workspace";
   return trimmed;
 }

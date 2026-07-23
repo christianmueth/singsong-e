@@ -69,12 +69,18 @@ export default function TutorChatPanel() {
       ? sessionContext
       : null;
   const lastStarterPromptRef = useRef<string | null>(null);
+  const isMusicWorkspaceRoute = pathname?.startsWith("/app/workspace") ?? false;
 
   useEffect(() => {
+    if (isMusicWorkspaceRoute) {
+      setOpen(false);
+      return;
+    }
+
     const stored = window.localStorage.getItem(OPEN_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_OPEN_STORAGE_KEY);
     if (stored === "0") setOpen(false);
     if (stored === "1") setOpen(true);
-  }, []);
+  }, [isMusicWorkspaceRoute]);
 
   useEffect(() => {
     setEnabled(readTutorChatEnabled());
@@ -209,6 +215,7 @@ export default function TutorChatPanel() {
 
   const promptSuggestions = buildPromptSuggestions(context, pathname);
   const summaryLabel = buildSummaryLabel({ pathname, deckId, deckTitle: context?.deckTitle ?? null });
+  const useCompactLauncher = isMusicWorkspaceRoute && !open;
 
   async function submitMessage(prefill?: string) {
     const content = (prefill ?? draft).trim();
@@ -252,6 +259,20 @@ export default function TutorChatPanel() {
     } finally {
       setSending(false);
     }
+  }
+
+  if (useCompactLauncher) {
+    return (
+      <div className="pointer-events-none fixed bottom-4 right-4 z-40 sm:right-5">
+        <button
+          type="button"
+          className="pointer-events-auto rounded-full border border-sky-200 bg-white/95 px-4 py-2 text-sm font-medium text-slate-700 shadow-[0_20px_60px_rgba(15,23,42,0.18)] backdrop-blur hover:bg-slate-50"
+          onClick={() => setOpen(true)}
+        >
+          Open copilot
+        </button>
+      </div>
+    );
   }
 
   return (

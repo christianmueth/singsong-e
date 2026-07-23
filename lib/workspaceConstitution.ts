@@ -44,6 +44,14 @@ export const WORKSPACE_CONSTITUTION_SURFACES: WorkspaceConstitutionSurface[] = [
     detail: "Uses the shared workspace constitution prompt before returning outline guidance.",
   },
   {
+    id: "song-studio",
+    label: "Song studio draft",
+    route: "/api/workspace/song-studio",
+    category: "ai_guidance",
+    status: "guarded",
+    detail: "Uses the shared workspace constitution prompt before returning editable song guidance.",
+  },
+  {
     id: "workspace-context",
     label: "Workspace context sync",
     route: "/api/workspace/context",

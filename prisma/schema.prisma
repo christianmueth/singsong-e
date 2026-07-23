@@ -10,6 +10,11 @@ datasource db {
 model User {
   id            String         @id @default(cuid())
   clerkUserId   String         @unique
+  stripeCustomerId String?     @unique
+  stripeSubscriptionId String? @unique
+  stripePriceId  String?
+  subscriptionStatus String?
+  isPremium     Boolean        @default(false)
   dailyGoal     Int            @default(50)
   lastStudyDate DateTime?
   studyStreak   Int            @default(0)

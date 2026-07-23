@@ -115,33 +115,6 @@ export async function POST(req: Request) {
     await prisma.card.update({ where: { id: card.id }, data: { updatedAt: new Date() } }).catch(() => {});
   }
 
-  // Gamified XP/streak — attempt if columns exist, otherwise ignore
-  try {
-    const user = await prisma.user.findFirst({
-      where: { clerkUserId: userId },
-      select: { id: true, xp: true, studyStreak: true, lastStudyDate: true } as any,
-    });
-    if (user) {
-      const xpGain = body.rating === "easy" ? 5 : body.rating === "good" ? 3 : 1;
-      const today = new Date(); today.setHours(0,0,0,0);
-      const last = user.lastStudyDate ? new Date(user.lastStudyDate as any) : null;
-      const lastDay = last ? (last.setHours(0,0,0,0), last) : null;
-
-      let streak = (user.studyStreak as any) || 0;
-      if (!lastDay || Number(today) - Number(lastDay) >= 86_400_000) {
-        const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
-        if (lastDay && Number(lastDay) === Number(yesterday)) streak += 1;
-        else streak = 1;
-      }
-      await prisma.user.update({
-        where: { id: user.id as any },
-        data: { xp: ((user.xp as any) ?? 0) + xpGain, studyStreak: streak, lastStudyDate: new Date() } as any,
-      });
-    }
-  } catch {
-    // ignore if XP/streak columns aren’t there yet
-  }
-
   try {
     const coaching = body.coachingContext;
     if (coaching?.selectedStrategy || coaching?.misconceptionSignals?.length || coaching?.verification) {
