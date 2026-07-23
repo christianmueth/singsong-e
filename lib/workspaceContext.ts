@@ -1,9 +1,9 @@
 import type { TutorChatSessionContext } from "@/lib/tutorChatSessionContext";
 
-export const WORKSPACE_CONTEXT_STORAGE_KEY = "mate-e:workspace-context";
-export const WORKSPACE_CONTEXT_EVENT = "mate-e:workspace-context";
-const LEGACY_WORKSPACE_CONTEXT_STORAGE_KEY = "quickstud:workspace-context";
-const LEGACY_WORKSPACE_CONTEXT_EVENT = "quickstud:workspace-context";
+export const WORKSPACE_CONTEXT_STORAGE_KEY = "singsong-e:workspace-context";
+export const WORKSPACE_CONTEXT_EVENT = "singsong-e:workspace-context";
+const LEGACY_WORKSPACE_CONTEXT_STORAGE_KEY = "singsong:workspace-context";
+const LEGACY_WORKSPACE_CONTEXT_EVENT = "singsong:workspace-context";
 
 const MAX_WEAK_CONCEPTS = 8;
 const MAX_MISCONCEPTIONS = 8;

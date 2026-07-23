@@ -35,7 +35,7 @@ type VerifyAnswerBody = Extract<VerifyRequestBody, { mode?: "answer" }>;
 type CompareBody = Extract<VerifyRequestBody, { mode: "compare" }>;
 
 export async function POST(req: Request) {
-  const traceId = req.headers.get("x-quickstud-trace") || (globalThis.crypto as any)?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  const traceId = req.headers.get("x-singsong-trace") || (globalThis.crypto as any)?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const testKey = process.env.FLASHCARDS_TEST_KEY;
   const isTestMode = !!testKey && req.headers.get("x-flashcards-test-key") === testKey;
 

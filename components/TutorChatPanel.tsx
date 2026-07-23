@@ -39,8 +39,8 @@ type TutorChatResponse = {
   error?: string;
 };
 
-const OPEN_STORAGE_KEY = "mate-e:tutor-chat-open";
-const LEGACY_OPEN_STORAGE_KEY = "quickstud:tutor-chat-open";
+const OPEN_STORAGE_KEY = "singsong-e:tutor-chat-open";
+const LEGACY_OPEN_STORAGE_KEY = "singsong:tutor-chat-open";
 
 export default function TutorChatPanel() {
   const pathname = usePathname();

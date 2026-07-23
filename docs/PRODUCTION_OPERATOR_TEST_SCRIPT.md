@@ -28,10 +28,10 @@ Pass only if `INTERNAL_OPERATOR_CLERK_USER_IDS` contains the real Clerk operator
 
 Reconfirm the seeded QA accounts exist and are accessible:
 
-- `newstudent@test.quickstude`
-- `recoveringstudent@test.quickstude`
-- `strongstudent@test.quickstude`
-- `operator@test.quickstude`
+- `newstudent@test.singsonge`
+- `recoveringstudent@test.singsonge`
+- `strongstudent@test.singsonge`
+- `operator@test.singsonge`
 
 Pass only if:
 
@@ -58,7 +58,7 @@ Verify:
 Then sign in as:
 
 ```text
-recoveringstudent@test.quickstude
+recoveringstudent@test.singsonge
 ```
 
 Verify:

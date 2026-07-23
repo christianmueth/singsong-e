@@ -1840,7 +1840,7 @@ function fallbackCards(text: string) {
 // -------------------- route --------------------
 export async function POST(req: Request) {
   const t0 = Date.now();
-  const traceId = req.headers.get("x-quickstud-trace") || (globalThis.crypto as any)?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  const traceId = req.headers.get("x-singsong-trace") || (globalThis.crypto as any)?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const timings: Record<string, number> = {};
 
   const finalizeTimings = () => {
@@ -2091,7 +2091,7 @@ export async function POST(req: Request) {
             const { join } = await import("path");
             const { spawn } = await import("child_process");
 
-            const tempDir = mkdtempSync(join(tmpdir(), "quickstud-video-"));
+            const tempDir = mkdtempSync(join(tmpdir(), "singsong-video-"));
             const videoPath = join(tempDir, `input${(video?.name || videoName || "").match(/\.[^.]+$/)?.[0] || ".mp4"}`);
             const audioPath = join(tempDir, "audio.mp3");
 

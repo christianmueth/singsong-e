@@ -37,7 +37,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: |
-            ghcr.io/${{ github.repository_owner }}/quickstud-youtube-worker
+            ghcr.io/${{ github.repository_owner }}/singsong-youtube-worker
           tags: |
             type=raw,value=latest
             type=sha

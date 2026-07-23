@@ -1,6 +1,6 @@
 # Launch Brief
 
-Mate-E is launching as a governed adaptive tutoring platform.
+Singsong-E is launching as a governed adaptive tutoring platform.
 
 It is not launching as:
 
@@ -48,26 +48,26 @@ Current auth posture includes:
 
 ### New student
 
-- email: `newstudent@test.quickstude`
+- email: `newstudent@test.singsonge`
 - purpose: onboarding, empty-state UX, first-session flow
 - expected state: one study set, minimal history, little or no recovery data, little or no tutor memory
 
 ### Recovering student
 
-- email: `recoveringstudent@test.quickstude`
+- email: `recoveringstudent@test.singsonge`
 - purpose: primary demo and QA account
 - expected state: visible weak concepts, misconception patterns, recovery events, recommendation traces, tutor memory moments, and prior session summaries
 - use this account first for any post-deploy smoke pass because it exercises the visible adaptive features that differentiate the product
 
 ### Strong student
 
-- email: `strongstudent@test.quickstude`
+- email: `strongstudent@test.singsonge`
 - purpose: pacing and retention validation
 - expected state: mostly stabilized concepts, limited weak areas, light guidance and maintenance-oriented recommendations
 
 ### Operator
 
-- email: `operator@test.quickstude`
+- email: `operator@test.singsonge`
 - purpose: replay and governance validation
 - required config: must be present in `INTERNAL_OPERATOR_CLERK_USER_IDS`
 
@@ -113,7 +113,7 @@ Initial launch succeeds only if:
 Use the following message when transitioning from active design work into the launch window.
 
 ```text
-Mate-E is now entering launch freeze.
+Singsong-E is now entering launch freeze.
 
 From this point until launch completion, the repository is no longer in active design mode. It is now in launch execution mode.
 

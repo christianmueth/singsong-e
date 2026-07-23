@@ -190,8 +190,8 @@ type WhiteboardStateResponse = {
 
 const CANVAS_WIDTH = 2400;
 const CANVAS_HEIGHT = 1600;
-const WHITEBOARD_STORAGE_KEY = "mate-e:workspace-whiteboard-v4";
-const LEGACY_WHITEBOARD_STORAGE_KEY = "quickstud:workspace-whiteboard-v4";
+const WHITEBOARD_STORAGE_KEY = "singsong-e:workspace-whiteboard-v4";
+const LEGACY_WHITEBOARD_STORAGE_KEY = "singsong:workspace-whiteboard-v4";
 const DEFAULT_NOTE_COLOR = "#FEF3C7";
 const COLOR_SWATCHES = ["#0f172a", "#0284c7", "#0f766e", "#7c3aed", "#dc2626", "#d97706"];
 const NOTE_COLOR_SWATCHES = ["#FEF3C7", "#DBEAFE", "#DCFCE7", "#FCE7F3", "#FDE68A", "#E9D5FF"];
@@ -1508,7 +1508,7 @@ export default function WorkspaceWhiteboard() {
         });
         const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
         const svgUrl = URL.createObjectURL(svgBlob);
-        triggerDownload(svgUrl, "mate-e-workspace-board.svg");
+        triggerDownload(svgUrl, "singsong-e-workspace-board.svg");
         window.setTimeout(() => URL.revokeObjectURL(svgUrl), 0);
         return;
       }
@@ -1524,7 +1524,7 @@ export default function WorkspaceWhiteboard() {
         quality: format === "jpeg" || format === "webp" ? 0.92 : undefined,
       });
 
-      triggerDownload(snapshotUrl, `mate-e-workspace-board.${format === "jpeg" ? "jpg" : format}`);
+      triggerDownload(snapshotUrl, `singsong-e-workspace-board.${format === "jpeg" ? "jpg" : format}`);
     } catch {
       toast.error("We couldn't export the board right now.");
     } finally {
@@ -2580,7 +2580,7 @@ export default function WorkspaceWhiteboard() {
                       <div className="mt-3 space-y-2">
                         {recentActivity.map((item) => (
                           <div key={`${item.createdAt}-${item.content}`} className="rounded-2xl border border-slate-200 bg-white px-3 py-3 text-sm leading-6 text-slate-700">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{item.role === "assistant" ? "Mate-E" : "You"} • {formatSavedAt(item.createdAt)}</p>
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">{item.role === "assistant" ? "Singsong-E" : "You"} • {formatSavedAt(item.createdAt)}</p>
                             <p className="mt-1">{truncateText(item.content, 140)}</p>
                           </div>
                         ))}

@@ -22,7 +22,7 @@ If Docker Desktop isn’t working locally, you can build/publish the image using
 2. In GitHub, go to **Actions** and run the workflow:
    - `Publish RunPod YouTube worker (GHCR)`
 3. After it runs, your image will be published to GHCR at:
-   - `ghcr.io/<github-owner>/quickstud-youtube-worker:latest`
+   - `ghcr.io/<github-owner>/singsong-youtube-worker:latest`
 
 Notes:
 - Ensure GitHub Actions has permission to publish packages (repo Settings → Actions → General → Workflow permissions).
@@ -32,8 +32,8 @@ Notes:
 
 1. Build and push an image (example):
 
-   - `docker build -t <your-registry>/quickstud-youtube-worker:latest .`
-   - `docker push <your-registry>/quickstud-youtube-worker:latest`
+   - `docker build -t <your-registry>/singsong-youtube-worker:latest .`
+   - `docker push <your-registry>/singsong-youtube-worker:latest`
 
 2. Create a RunPod Serverless endpoint using that image.
 

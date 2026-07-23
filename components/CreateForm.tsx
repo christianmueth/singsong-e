@@ -184,7 +184,7 @@ export default function CreateForm() {
       const res = await fetch(apiEndpoint, { method: "POST", body: fd, signal: controller.signal });
       clearTimeout(t);
       if (!res.ok) {
-        const traceId = res.headers.get("x-quickstud-trace") || null;
+        const traceId = res.headers.get("x-singsong-trace") || null;
         let msg = `Failed to generate (HTTP ${res.status})`;
         let j: any = null;
         try {

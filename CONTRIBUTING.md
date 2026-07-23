@@ -1,6 +1,6 @@
 # Contributing
 
-QuickStud-E accepts product and research-adjacent changes, but adaptive behavior in the product stack is governed by a stricter doctrine than ordinary feature work.
+Singsong-E accepts product and research-adjacent changes, but adaptive behavior in the product stack is governed by a stricter doctrine than ordinary feature work.
 
 ## Adaptive Systems Doctrine
 

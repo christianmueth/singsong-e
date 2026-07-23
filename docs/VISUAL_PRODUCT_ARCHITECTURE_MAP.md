@@ -245,13 +245,13 @@ Shadow Evaluation Data
 
 ## 6. Strategic Positioning
 
-Mate-E is not:
+Singsong-E is not:
 
 ```text
 A flashcard app with AI features.
 ```
 
-Mate-E is:
+Singsong-E is:
 
 ```text
 A governed adaptive tutoring platform

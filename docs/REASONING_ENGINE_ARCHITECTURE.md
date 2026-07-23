@@ -1,8 +1,8 @@
-# Mate-E Reasoning Engine Architecture
+# Singsong-E Reasoning Engine Architecture
 
 ## Mission
 
-Mate-E is a reasoning-time search/planning engine for education.
+Singsong-E is a reasoning-time search/planning engine for education.
 
 The system combines:
 
@@ -11,7 +11,7 @@ The system combines:
 - learned value and reranking logic that scores partial and final candidates
 - structured output contracts that keep frontend integrations stable
 
-Mate-E is not a single-pass chatbot and not a frontend wrapper around raw model text.
+Singsong-E is not a single-pass chatbot and not a frontend wrapper around raw model text.
 
 ## Core Loop
 
@@ -165,7 +165,7 @@ Use this state to guide future search, verification, and tutoring decisions.
 
 ## Adaptive Authority Governance
 
-Mate-E now treats adaptive tutoring as a governed production policy subsystem, not as an offline experiment beside the product.
+Singsong-E now treats adaptive tutoring as a governed production policy subsystem, not as an offline experiment beside the product.
 
 The adaptive layer must be:
 
@@ -207,7 +207,7 @@ Use MuZero and LightZero as the planning and evaluation pattern, not as unchecke
 
 The current product mapping is:
 
-| MuZero / LightZero concept | Mate-E role |
+| MuZero / LightZero concept | Singsong-E role |
 | --- | --- |
 | policy prior | Qwen/DeepSeek tutoring candidates |
 | state | `StudentState` plus misconception history |

@@ -115,7 +115,7 @@ type ReasoningEngineOptions = {
   maxAttempts?: number;
 };
 
-class QuickStudReasoningEngine implements ReasoningEngine {
+class SingsongReasoningEngine implements ReasoningEngine {
   private readonly beamWidth: number;
   private readonly maxAttempts: number;
 
@@ -417,7 +417,7 @@ class QuickStudReasoningEngine implements ReasoningEngine {
 }
 
 export function createReasoningEngine(options?: ReasoningEngineOptions): ReasoningEngine {
-  return new QuickStudReasoningEngine(options);
+  return new SingsongReasoningEngine(options);
 }
 
 function inferDifficulty(card: Flashcard): FlashcardDifficulty {

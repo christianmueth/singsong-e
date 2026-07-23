@@ -1,4 +1,4 @@
-List of quickstud-e external apps:
+List of singsong-e external apps:
 have a clerk application to handle users
 have a squarespace application to manage domains and certain keys
 have a GitHub to hold the codebase open source

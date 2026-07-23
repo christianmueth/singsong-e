@@ -1,7 +1,7 @@
-export const TUTOR_CHAT_ENABLED_STORAGE_KEY = "mate-e:tutor-chat-enabled";
-export const TUTOR_CHAT_ENABLED_EVENT = "mate-e:tutor-chat-enabled";
-const LEGACY_TUTOR_CHAT_ENABLED_STORAGE_KEY = "quickstud:tutor-chat-enabled";
-const LEGACY_TUTOR_CHAT_ENABLED_EVENT = "quickstud:tutor-chat-enabled";
+export const TUTOR_CHAT_ENABLED_STORAGE_KEY = "singsong-e:tutor-chat-enabled";
+export const TUTOR_CHAT_ENABLED_EVENT = "singsong-e:tutor-chat-enabled";
+const LEGACY_TUTOR_CHAT_ENABLED_STORAGE_KEY = "singsong:tutor-chat-enabled";
+const LEGACY_TUTOR_CHAT_ENABLED_EVENT = "singsong:tutor-chat-enabled";
 
 export function readTutorChatEnabled() {
   if (typeof window === "undefined") return true;

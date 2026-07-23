@@ -81,7 +81,7 @@ type AdaptiveTutoringTelemetry = {
 };
 
 export async function POST(req: Request) {
-  const traceId = req.headers.get("x-quickstud-trace") || createTraceId();
+  const traceId = req.headers.get("x-singsong-trace") || createTraceId();
   const testKey = process.env.FLASHCARDS_TEST_KEY;
   const isTestMode = !!testKey && req.headers.get("x-flashcards-test-key") === testKey;
 
