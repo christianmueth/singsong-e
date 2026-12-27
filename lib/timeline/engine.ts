@@ -254,6 +254,23 @@ export class TimelineEngine {
     return offline.startRendering();
   }
 
+  /**
+   * Renders timeline [start, end) to mono at full volume, for listening analysis (key and chords).
+   * Only tracks you can hear are included, and drum parts are left out because they blur harmony.
+   */
+  async renderRange(project: Project, start: number, end: number, sampleRate = 22050) {
+    const offline = new OfflineAudioContext(1, Math.max(1, Math.ceil((end - start) * sampleRate)), sampleRate);
+    const audible = audibleTrackIds(project);
+    for (const clip of project.clips) {
+      const track = project.tracks.find((item) => item.id === clip.trackId);
+      if (!track || !audible.has(track.id) || clip.midi?.instrument === "drums" || /^drums$/i.test(track.name)) continue;
+      const buffer = this.bufferFor(clip, project.tempo);
+      if (buffer) scheduleClip(offline, buffer, clip, offline.destination, 0, start, end, 0);
+    }
+    const rendered = await offline.startRendering();
+    return rendered.getChannelData(0);
+  }
+
   private nodesFor(trackId: string) {
     let nodes = this.trackNodes.get(trackId);
     if (!nodes && this.ctx && this.master) {

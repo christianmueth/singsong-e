@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { toast } from "sonner";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
+import GeneratePanel, { type GenerateForm } from "@/components/timeline/GeneratePanel";
 import PianoRoll from "@/components/timeline/PianoRoll";
+import type { ContextPart } from "@/lib/timeline/generate";
+import { chromaBySegment, estimateChords, estimateKey, parseChords } from "@/lib/timeline/harmony";
 import { createMidiClip, freeTrackAt, instrumentLabel } from "@/lib/timeline/midi";
 import { cancelSplit, freeTracksFor, MAX_SPLIT_SECONDS, MODEL_MB, modelCached, placeStems, splitClipAudio, STEMS, type SplitStatus } from "@/lib/timeline/stems";
 import { deleteProject, lastProjectId, listProjects, loadProject, requestPersistence, saveAudio, saveProject, storageAvailable, type ProjectSummary } from "@/lib/timeline/storage";
@@ -71,6 +74,8 @@ export default function TimelineEditor() {
   const [peaksVersion, setPeaksVersion] = useState(0);
   const [split, setSplit] = useState<SplitStatus | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [generateForm, setGenerateForm] = useState<GenerateForm | null>(null);
+  const [lastGeneratedId, setLastGeneratedId] = useState<string | null>(null);
   const noteDragRef = useRef(false);
 
   const peaksRef = useRef(new Map<string, Float32Array>());
@@ -223,6 +228,7 @@ export default function TimelineEditor() {
       setHistory(historyOf(fresh));
       setSelectedId(null);
       setEditingId(null);
+      setLastGeneratedId(null);
       engine.seek(fresh, 0);
       await flushSave();
     },
@@ -259,6 +265,7 @@ export default function TimelineEditor() {
         engine.seek(loaded.record.project, 0);
         setSaveState("saved");
         setEditingId(null);
+        setLastGeneratedId(null);
         const missing = loaded.record.project.clips.filter((clip) => !clip.midi && !loaded.buffers.has(clip.bufferId)).length;
         if (missing) toast.error(`${missing} clip${missing === 1 ? "" : "s"} lost ${missing === 1 ? "its" : "their"} audio (the browser may have cleared storage).`);
       } catch {
@@ -533,6 +540,96 @@ export default function TimelineEditor() {
       setHistory((value) => commit(value, setClipMidi(value.present, clipId, midi, name), before));
     },
     [],
+  );
+
+  /* ---------- Generate a part ---------- */
+
+  const openGenerate = useCallback(() => {
+    const current = projectRef.current;
+    const bar = barLength(current);
+    const fromLoop = current.loop.enabled && current.loop.end - current.loop.start >= bar * 0.5;
+    const startBar = Math.floor((fromLoop ? current.loop.start : engine.position()) / bar + 1e-6) + 1;
+    const bars = fromLoop ? Math.min(16, Math.max(1, Math.round((current.loop.end - current.loop.start) / bar))) : 4;
+    setGenerateForm((form) => ({ prompt: form?.prompt ?? "", instrument: form?.instrument ?? "bass", key: form?.key ?? "", chords: form?.chords ?? "", startBar, bars }));
+  }, [engine]);
+
+  const detectHarmony = useCallback(
+    async (startBar: number, bars: number) => {
+      await wake();
+      const current = projectRef.current;
+      const bar = barLength(current);
+      const start = (startBar - 1) * bar;
+      const samples = await engine.renderRange(current, start, start + bars * bar);
+      const segments = chromaBySegment(samples, 22050, Array.from({ length: bars + 1 }, (_, index) => index * bar));
+      const overall = new Array(12).fill(0);
+      for (const segment of segments) segment.chroma.forEach((value, index) => (overall[index] += value * segment.level));
+      const key = estimateKey(overall);
+      if (!key) throw new Error("There's no audio in those bars to listen to (drums are left out). Pick bars with music, or type the key and chords.");
+      return { key: key.name, chords: estimateChords(segments, key).map((chord) => (chord === "N" ? "N.C." : chord)) };
+    },
+    [engine, wake],
+  );
+
+  const generatePart = useCallback(
+    async (form: GenerateForm, replace: boolean) => {
+      const current = projectRef.current;
+      const bar = barLength(current);
+      const beat = beatLength(current);
+      const start = (form.startBar - 1) * bar;
+      const duration = form.bars * bar;
+      const end = start + duration;
+      const replaceClip = replace ? current.clips.find((clip) => clip.id === lastGeneratedId && clip.midi) : undefined;
+      // Other MIDI parts in those bars, so the new part can fit around them.
+      const context: ContextPart[] = [];
+      for (const clip of current.clips) {
+        if (!clip.midi || clip.id === replaceClip?.id || clip.start >= end || clipEnd(clip) <= start) continue;
+        const notes = clip.midi.notes
+          .filter((note) => note.start * beat >= clip.offset - 1e-6 && note.start * beat < clip.offset + clip.duration)
+          .map((note) => ({ ...note, start: (clip.start + note.start * beat - clip.offset - start) / beat }))
+          .filter((note) => note.start >= -1e-6 && note.start < form.bars * current.beatsPerBar)
+          .map((note) => ({ ...note, start: Math.max(0, +note.start.toFixed(4)) }));
+        if (notes.length) context.push({ instrument: clip.midi.instrument, name: clip.name, notes });
+      }
+      const response = await fetch("/api/workspace/part-generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: form.prompt, instrument: form.instrument, tempo: current.tempo, beatsPerBar: current.beatsPerBar, bars: form.bars, key: form.key, chords: parseChords(form.chords), context }),
+      });
+      let data: { ok?: boolean; error?: string; notes?: MidiData["notes"]; summary?: string };
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error(response.redirected ? "Your session has ended. Sign in again to generate parts." : "The server sent an unexpected answer. Try again.");
+      }
+      if (!response.ok || !data.ok || !data.notes) throw new Error(data.error || "The part couldn't be generated.");
+      const midi: MidiData = { instrument: form.instrument, notes: data.notes };
+      const label = `${instrumentLabel(form.instrument)} (AI)`;
+      if (replaceClip && projectRef.current.clips.some((clip) => clip.id === replaceClip.id)) {
+        setHistory((value) => commit(value, setClipMidi(value.present, replaceClip.id, midi, label)));
+        setSelectedId(replaceClip.id);
+        setEditingId(replaceClip.id);
+        return data.summary ?? "";
+      }
+      const latest = projectRef.current;
+      // Prefer a track that already plays this instrument, then an empty track, then any free one.
+      const sameInstrument = latest.tracks.find((track) => latest.clips.some((item) => item.trackId === track.id && item.midi?.instrument === form.instrument) && freeTrackAt(latest, start, duration, track.id) === track.id);
+      const emptyTrack = latest.tracks.find((track) => !latest.clips.some((item) => item.trackId === track.id));
+      const trackId = freeTrackAt(latest, start, duration, sameInstrument?.id ?? emptyTrack?.id);
+      if (!trackId) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars.`);
+      const clip = { ...createMidiClip(trackId, start, duration, form.instrument), name: label, midi };
+      apply((value) => {
+        let next = addClip(value, clip);
+        const track = value.tracks.find((item) => item.id === trackId);
+        // An empty track still called "Track N" takes the instrument's name.
+        if (track && /^Track \d+$/.test(track.name) && !value.clips.some((item) => item.trackId === trackId)) next = updateTrack(next, trackId, { name: instrumentLabel(form.instrument) });
+        return next;
+      });
+      setLastGeneratedId(clip.id);
+      setSelectedId(clip.id);
+      setEditingId(clip.id);
+      return data.summary ?? "";
+    },
+    [apply, lastGeneratedId],
   );
 
   const getPosition = useCallback(() => engine.position(), [engine]);
@@ -862,6 +959,7 @@ export default function TimelineEditor() {
           Split into stems
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button type="button" onClick={openGenerate} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Generate a part</button>
           <button type="button" onClick={addMidiClip} disabled={recording} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-40">New MIDI clip</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
           <button type="button" onClick={() => void loadDemo()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Load demo loops</button>
@@ -997,6 +1095,17 @@ export default function TimelineEditor() {
           </div>
         </div>
       </div>
+
+      {generateForm ? (
+        <GeneratePanel
+          initial={generateForm}
+          key={`${generateForm.startBar}-${generateForm.bars}`}
+          onDetect={detectHarmony}
+          onGenerate={generatePart}
+          canReplace={Boolean(lastGeneratedId && project.clips.some((clip) => clip.id === lastGeneratedId))}
+          onClose={() => setGenerateForm(null)}
+        />
+      ) : null}
 
       {editingClip ? (
         <PianoRoll

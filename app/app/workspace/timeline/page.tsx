@@ -16,7 +16,7 @@ export default function TimelinePage() {
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Studio · Beta</p>
           <h1 className="ai-title mt-1 text-3xl font-semibold tracking-tight">Multitrack timeline</h1>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
-            Eight tracks: import or record audio, or press <span className="font-medium">New MIDI clip</span> to write notes for piano, bass, synths or drums. Cut, trim, fade, loop and mix it all, and export a WAV. Select a clip and press <span className="font-medium">Split into stems</span> to pull out vocals, drums and bass: the AI runs on your computer, so your music isn&apos;t uploaded.
+            Eight tracks: import or record audio, or press <span className="font-medium">New MIDI clip</span> to write notes for piano, bass, synths or drums, or <span className="font-medium">Generate a part</span> to have the AI write one that follows your song. Cut, trim, fade, loop and mix it all, and export a WAV. Select a clip and press <span className="font-medium">Split into stems</span> to pull out vocals, drums and bass: the AI runs on your computer, so your music isn&apos;t uploaded.
           </p>
         </div>
         <Link href="/app/workspace" className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-50">Back to the studio</Link>
