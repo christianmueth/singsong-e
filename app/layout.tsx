@@ -13,7 +13,7 @@ export const metadata = {
   icons: {
     icon: "/singsong-elogo.png",
     shortcut: "/singsong-elogo.png",
-    apple: "/singsong-elogo.png",
+    apple: "/apple-touch-icon.png",
   },
 };
 
