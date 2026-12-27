@@ -22,25 +22,25 @@ export default function PremiumStudioCard({ isPremium, isSignedIn = false }: Pre
   const premiumEntryTarget = "/app/workspace/tools";
 
   return (
-    <section className="rounded-3xl border border-amber-200 bg-[linear-gradient(135deg,_#fffbeb_0%,_#ffffff_45%,_#fff7ed_100%)] p-6 shadow-sm">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-amber-800">Premium studio</p>
+    <section className="ai-card rounded-3xl border border-teal-100 bg-white p-6 shadow-sm">
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Premium studio</p>
       <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">
         {isPremium ? "Premium is active for this studio account." : "Unlock the paid studio plan for deeper AI-assisted workflows."}
       </h2>
       <div className="mt-4 space-y-3">
         {premiumFeatures.map((feature) => (
-          <div key={feature} className="rounded-2xl border border-amber-200 bg-white/80 px-4 py-3 text-sm leading-6 text-slate-700">
+          <div key={feature} className="rounded-2xl border border-teal-100 bg-teal-50/50 px-4 py-3 text-sm leading-6 text-slate-700">
             {feature}
           </div>
         ))}
       </div>
       {!isPremium && !isSignedIn && hasClerkEnv ? (
-        <div className="mt-5 rounded-2xl border border-amber-200 bg-white/80 px-4 py-4 text-sm leading-6 text-slate-700">
+        <div className="mt-5 rounded-2xl border border-teal-100 bg-teal-50/50 px-4 py-4 text-sm leading-6 text-slate-700">
           Sign in or create an account to attach billing to your studio session, then return here to start premium checkout.
         </div>
       ) : null}
       {!isPremium && !isSignedIn && !hasClerkEnv ? (
-        <div className="mt-5 rounded-2xl border border-amber-200 bg-white/80 px-4 py-4 text-sm leading-6 text-slate-700">
+        <div className="mt-5 rounded-2xl border border-teal-100 bg-teal-50/50 px-4 py-4 text-sm leading-6 text-slate-700">
           Premium billing attaches to a signed-in studio account. Public studio editing is available now, but checkout stays disabled until the account session is restored.
         </div>
       ) : null}

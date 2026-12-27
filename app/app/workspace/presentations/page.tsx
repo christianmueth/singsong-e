@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AiSurface from "@/components/AiSurface";
 import WorkspaceSectionNav from "@/components/WorkspaceSectionNav";
 import WorkspacePresentationPlanner from "@/components/WorkspacePresentationPlanner";
 
@@ -22,12 +23,12 @@ const presentationInputs = [
 
 export default function WorkspacePresentationsPage() {
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-8 p-6">
+    <AiSurface className="ai-stagger mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-6">
       <WorkspaceSectionNav currentPath="/app/workspace/presentations" />
 
-      <section className="rounded-[2rem] border border-violet-200 bg-gradient-to-br from-violet-50 via-white to-fuchsia-50 p-7 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-700">Workspace Section</p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-950">Creative briefs belong in the studio, not in a generic document flow.</h1>
+      <section className="ai-card rounded-[2rem] border border-teal-100 bg-white p-7 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Briefs</p>
+        <h2 className="ai-title mt-3 w-fit pb-1 text-3xl font-semibold tracking-tight">Creative briefs belong in the studio, not in a generic document flow.</h2>
         <p className="mt-4 max-w-3xl text-sm leading-7 text-slate-700">
           This section should extend from notes, workspace context, and source materials into guided release briefs, collaborator handoff docs, and session recaps. The product should help structure the material without auto-authoring the whole thing.
         </p>
@@ -45,7 +46,7 @@ export default function WorkspacePresentationsPage() {
       </section>
 
       <section className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="ai-card rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Best starting materials</p>
           <div className="mt-4 flex flex-wrap gap-2">
             {presentationInputs.map((item) => (
@@ -56,11 +57,11 @@ export default function WorkspacePresentationsPage() {
           </div>
         </div>
 
-        <div className="rounded-3xl border border-fuchsia-200 bg-fuchsia-50 p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-fuchsia-800">What the output should include</p>
+        <div className="rounded-3xl border border-teal-100 bg-teal-50/60 p-6 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-800">What the output should include</p>
           <div className="mt-4 space-y-3">
             {presentationOutputs.map((item) => (
-              <div key={item} className="rounded-2xl border border-fuchsia-200 bg-white/80 px-4 py-3 text-sm leading-6 text-slate-700">
+              <div key={item} className="rounded-2xl border border-teal-100 bg-white/80 px-4 py-3 text-sm leading-6 text-slate-700">
                 {item}
               </div>
             ))}
@@ -69,6 +70,6 @@ export default function WorkspacePresentationsPage() {
       </section>
 
       <WorkspacePresentationPlanner />
-    </div>
+    </AiSurface>
   );
 }

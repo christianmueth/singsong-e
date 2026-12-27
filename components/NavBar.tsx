@@ -1,30 +1,33 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import Image from "next/image";
 import Link from "next/link";
-import NavBarClerkControls from "@/components/NavBarClerkControls";
+import RobotText from "@/components/RobotText";
+import { STUDIO_HREF } from "@/lib/site";
 
-const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+const NavBarClerkControls = dynamic(() => import("@/components/NavBarClerkControls"), { ssr: false });
 
+/** The top bar, laid out as on Mate-E: the name on the left, the site links and sign-in on the right. */
 export default function NavBar() {
+  const hasClerk = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
   return (
-    <header className="sticky top-0 z-50 border-b border-cyan-100 bg-white/90 backdrop-blur">
-      <nav className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 md:px-6">
-        <Link href="/" className="text-lg font-semibold text-slate-950">
-          Singsong-E
+    <header className="sticky top-0 z-50 border-b border-teal-100 bg-white/70 backdrop-blur-xl">
+      <nav className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+        <Link href="/" className="flex items-center gap-2 text-xl leading-9">
+          <Image src="/singsong-elogo.png" alt="" width={36} height={36} className="h-9 w-9" priority />
+          <RobotText text="SingSong-E" />
         </Link>
 
-        <div className="flex items-center gap-3 text-sm text-slate-600">
-          {hasClerkEnv ? (
+        <div className="flex items-center gap-3">
+          <Link href="/about" className="hidden text-sm text-slate-600 hover:text-teal-900 sm:inline">About</Link>
+          {hasClerk ? null : <Link href="/pricing" className="text-sm text-slate-600 hover:text-teal-900">Pricing</Link>}
+          <Link href="/support" className="hidden text-sm text-slate-600 hover:text-teal-900 sm:inline">Support</Link>
+          {hasClerk ? (
             <NavBarClerkControls />
           ) : (
-            <>
-              <Link href="/app/workspace" className="rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 font-medium text-cyan-900 hover:bg-cyan-100">
-                Studio
-              </Link>
-              <Link href="/app/workspace/tools" className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 font-medium text-amber-900 hover:bg-amber-100">
-                Premium
-              </Link>
-            </>
+            <Link href={STUDIO_HREF} className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">Open studio</Link>
           )}
         </div>
       </nav>

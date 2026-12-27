@@ -4,26 +4,21 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { SignedIn, SignedOut, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
-
-const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+import { STUDIO_HREF } from "@/lib/site";
 
 export default function NavBarClerkControls() {
-  if (!hasClerkEnv) {
-    return null;
-  }
-
   return (
     <>
       <SignedIn>
-        <Link href="/app/workspace" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
+        <Link href={STUDIO_HREF} className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">
           Studio
         </Link>
-        <Link href="/app/workspace/tools" className="text-sm px-3 py-1.5 rounded border hover:bg-gray-50">
+        <Link href="/app/workspace/tools" className="nav-glow rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900">
           Premium
         </Link>
       </SignedIn>
 
-      <Suspense fallback={<SignedOutAuthButtons nextTarget="/app/workspace" />}>
+      <Suspense fallback={<SignedOutAuthButtons nextTarget={STUDIO_HREF} />}>
         <SignedOutAuthButtonsFromLocation />
       </Suspense>
 
@@ -37,39 +32,34 @@ export default function NavBarClerkControls() {
 function SignedOutAuthButtonsFromLocation() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const nextTarget = buildAuthRedirectTarget(pathname, searchParams);
-  return <SignedOutAuthButtons nextTarget={nextTarget} />;
+  return <SignedOutAuthButtons nextTarget={buildAuthRedirectTarget(pathname, searchParams)} />;
 }
 
 function SignedOutAuthButtons({ nextTarget }: { nextTarget: string }) {
   return (
     <SignedOut>
+      {/* Visitors see the plans before they sign up. */}
+      <Link href="/pricing" className="text-sm text-slate-600 hover:text-teal-900">
+        Pricing
+      </Link>
       <SignInButton mode="modal" forceRedirectUrl={nextTarget} signUpForceRedirectUrl={nextTarget}>
-        <button className="text-sm px-3 py-1.5 rounded bg-black text-white">Sign in</button>
+        <button className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">Sign in</button>
       </SignInButton>
       <SignUpButton mode="modal" forceRedirectUrl={nextTarget} signInForceRedirectUrl={nextTarget}>
-        <button className="text-sm px-3 py-1.5 rounded border">Create account</button>
+        <button className="nav-glow whitespace-nowrap rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900"><span className="sm:hidden">Sign up</span><span className="hidden sm:inline">Create account</span></button>
       </SignUpButton>
     </SignedOut>
   );
 }
 
-function buildAuthRedirectTarget(
-  pathname: string,
-  searchParams: ReturnType<typeof useSearchParams>
-) {
-  if (pathname === "/") {
-    const requestedTarget = searchParams.get("next");
-    return normalizeNextTarget(requestedTarget);
-  }
-
+function buildAuthRedirectTarget(pathname: string, searchParams: ReturnType<typeof useSearchParams>) {
+  if (pathname === "/") return normalizeNextTarget(searchParams.get("next"));
   const query = searchParams.toString();
   return normalizeNextTarget(query ? `${pathname}?${query}` : pathname);
 }
 
 function normalizeNextTarget(value: string | null | undefined) {
   const trimmed = String(value || "").trim();
-  if (!trimmed.startsWith("/")) return "/app/workspace";
-  if (trimmed.startsWith("//")) return "/app/workspace";
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return STUDIO_HREF;
   return trimmed;
 }

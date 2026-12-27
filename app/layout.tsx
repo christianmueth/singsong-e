@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
+import { HOME_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { Toaster } from "sonner";
@@ -7,9 +9,12 @@ import TutorChatPanel from "@/components/TutorChatPanel";
 
 const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
-export const metadata = {
-  title: "Singsong-E",
-  description: "Music-production workspace for idea capture, planning, and session continuity.",
+export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
+  description: HOME_DESCRIPTION,
+  applicationName: SITE_NAME,
+  openGraph: { type: "website", siteName: SITE_NAME, images: ["/singsong-elogo.png"] },
   icons: {
     icon: "/singsong-elogo.png",
     shortcut: "/singsong-elogo.png",
@@ -17,9 +22,11 @@ export const metadata = {
   },
 };
 
+export const viewport = { width: "device-width", initialScale: 1, themeColor: "#0f766e" };
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const shell = (
-    <body className="min-h-screen bg-white text-gray-900">
+    <body className="min-h-screen bg-transparent text-slate-900">
       <Suspense fallback={null}>
         <NavBar />
       </Suspense>

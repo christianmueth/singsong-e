@@ -184,12 +184,12 @@ export default function WorkspacePresentationPlanner() {
 
           <label className="block text-sm font-medium text-slate-800">
             Working title
-            <input value={sourceTitle} onChange={(event) => setSourceTitle(event.target.value)} placeholder="For example: Cellular respiration review" className="mt-2 w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
+            <input value={sourceTitle} onChange={(event) => setSourceTitle(event.target.value)} placeholder="For example: Midnight Drive single release" className="mt-2 w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
           </label>
 
           <label className="block text-sm font-medium text-slate-800">
             Audience
-            <input value={audience} onChange={(event) => setAudience(event.target.value)} placeholder="For example: Intro biology classmates" className="mt-2 w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
+            <input value={audience} onChange={(event) => setAudience(event.target.value)} placeholder="For example: Producer, mix engineer and label contact" className="mt-2 w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
           </label>
 
           <label className="block text-sm font-medium text-slate-800">
@@ -212,18 +212,18 @@ export default function WorkspacePresentationPlanner() {
       </section>
 
       <section className="space-y-4">
-        <div className="rounded-3xl border border-fuchsia-200 bg-fuchsia-50 p-5 shadow-sm">
+        <div className="ai-card rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-fuchsia-800">Editable presentation output</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Editable presentation output</p>
               <p className="mt-2 text-sm text-slate-700">{plan ? `${outlineCount} slides drafted` : "No outline yet"}</p>
             </div>
             {plan ? (
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={downloadMarkdown} className="rounded-full border border-fuchsia-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-fuchsia-50">
+                <button type="button" onClick={downloadMarkdown} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-teal-50">
                   Export markdown
                 </button>
-                <button type="button" onClick={() => void downloadPptx()} disabled={exportingPptx} className="rounded-full border border-fuchsia-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-fuchsia-50 disabled:opacity-60">
+                <button type="button" onClick={() => void downloadPptx()} disabled={exportingPptx} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-teal-50 disabled:opacity-60">
                   {exportingPptx ? "Exporting PPTX..." : "Export PPTX"}
                 </button>
               </div>

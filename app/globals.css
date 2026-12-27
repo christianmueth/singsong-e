@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #eefcfb;
+  --foreground: #103b3d;
 }
 
 @theme inline {
@@ -12,15 +12,121 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  background-image: radial-gradient(circle at top, rgba(45, 212, 191, 0.18), transparent 32%), linear-gradient(180deg, #f5fffe 0%, #eefcfb 100%);
+}
+
+::selection {
+  background: rgba(45, 212, 191, 0.28);
+  color: #0f2f31;
+}
+
+/* Scroll-in animation (components/Reveal.tsx). */
+.reveal[data-reveal="hidden"] { opacity: 0; }
+.reveal-drop[data-reveal="hidden"] { transform: translateY(-36px); }
+.reveal-pop[data-reveal="hidden"] { transform: translateY(32px) scale(0.9); }
+.reveal[data-reveal="shown"] { transition: opacity 0.5s ease-out, transform 0.6s cubic-bezier(0.34, 1.4, 0.64, 1); }
+@media print { .reveal[data-reveal="hidden"] { opacity: 1; transform: none; } }
+
+/* Smaller cards (with .ai-card) that also lift toward you, and whose icon lights up. */
+.glow-card-icon { transition: background-color 0.25s ease, color 0.25s ease, transform 0.25s ease; }
+.ai-card.glow-card { transition: transform 0.25s ease, box-shadow 0.3s ease, border-color 0.3s ease; }
+.ai-card.glow-card:hover { transform: translateY(-5px); box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.18), 0 20px 48px rgba(20, 184, 166, 0.26); }
+.glow-card:hover .glow-card-icon { background-color: #0f766e; color: #ffffff; transform: scale(1.1) rotate(-4deg); }
+@media (hover: none) { .glow-card:hover { --mx: 50%; --my: 0px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ai-card.glow-card, .glow-card-icon { transition: none; }
+  .ai-card.glow-card:hover, .glow-card:hover .glow-card-icon { transform: none; }
+}
+
+/* The look of the whole site: ambient light, lit cards and glowing buttons (components/AiSurface.tsx). */
+@property --ai-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes ai-turn { to { --ai-angle: 360deg; } }
+@keyframes ai-drift { from { transform: translate3d(-3%, -2%, 0) scale(1); } to { transform: translate3d(4%, 3%, 0) scale(1.12); } }
+@keyframes ai-rise { from { opacity: 0; transform: translateY(18px); } }
+@keyframes ai-grow { from { transform: scaleX(0); } }
+
+/* Ambient light behind the page. */
+.ai-ui::before {
+  content: ""; position: fixed; inset: -12%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(38% 42% at 18% 16%, rgba(45, 212, 191, 0.3), transparent 70%),
+    radial-gradient(34% 40% at 86% 24%, rgba(129, 140, 248, 0.2), transparent 70%),
+    radial-gradient(40% 44% at 62% 92%, rgba(34, 211, 238, 0.2), transparent 70%);
+  animation: ai-drift 22s ease-in-out infinite alternate;
+}
+.ai-stagger > * { animation: ai-rise 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.ai-stagger > :nth-child(2) { animation-delay: 0.07s; }
+.ai-stagger > :nth-child(3) { animation-delay: 0.14s; }
+.ai-stagger > :nth-child(n + 4) { animation-delay: 0.21s; }
+.ai-rise { animation: ai-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+/* Cards lit where the pointer is. No transform here: dialogs inside use position: fixed. */
+.ai-card {
+  --glow-at: var(--mx, -999px) var(--my, -999px);
+  border-color: transparent;
+  background:
+    radial-gradient(380px circle at var(--glow-at), rgba(45, 212, 191, 0.13), transparent 70%) padding-box,
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    radial-gradient(460px circle at var(--glow-at), #14b8a6, rgba(129, 140, 248, 0.75) 45%, transparent 72%) border-box,
+    linear-gradient(#d5e5e6, #d5e5e6) border-box;
+}
+/* The page's main card: its edge is a slowly turning band of color. */
+.ai-card.ai-ring {
+  border: 2px solid transparent;
+  background:
+    radial-gradient(420px circle at var(--glow-at), rgba(45, 212, 191, 0.12), transparent 70%) padding-box,
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    conic-gradient(from var(--ai-angle), #5eead4, #a5b4fc, #67e8f9, #14b8a6, #5eead4) border-box;
+  animation: ai-turn 14s linear infinite;
+}
+.ai-card, .ai-glow { transition: box-shadow 0.3s ease, border-color 0.3s ease; }
+.ai-card:hover, .ai-card:focus-within, .ai-glow:hover { box-shadow: 0 18px 50px rgba(13, 148, 136, 0.15), 0 2px 8px rgba(15, 23, 42, 0.05); }
+.ai-glow:hover { border-color: #2dd4bf; }
+
+/* Buttons and pills light up. Areas marked .ai-quiet are left out. */
+.ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(.ai-quiet *) {
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, background-position 0.45s ease, border-color 0.18s ease, color 0.18s ease, width 0.25s ease;
+}
+@media (hover: hover) {
+  .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(:disabled):not(.ai-quiet *):hover { transform: translateY(-1px); box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2), 0 8px 22px rgba(20, 184, 166, 0.24); }
+  .ai-ui :is(button, a)[class*="border-slate"]:not(:disabled):not(.ai-quiet *):hover { border-color: #2dd4bf; }
+  .ai-ui :is(button, a).bg-slate-950:not(:disabled):not(.ai-quiet *):hover { background-position: 100% 0; }
+}
+.ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(:disabled):not(.ai-quiet *):active { transform: scale(0.97); }
+.ai-ui :is(button, a).bg-slate-950:not(:disabled):not(.ai-quiet *) { background-image: linear-gradient(110deg, #020617 0%, #134e4a 55%, #0f766e 100%); background-size: 220% 100%; }
+.ai-ui :is(button, a).bg-teal-600:not(:disabled), .ai-ui :is(button, a).bg-teal-700:not(:disabled) { background-image: linear-gradient(110deg, #0f766e 0%, #0d9488 45%, #4f46e5 130%); background-size: 180% 100%; }
+@media (hover: hover) { .ai-ui :is(button, a):is(.bg-teal-600, .bg-teal-700):not(:disabled):hover { background-position: 70% 0; } }
+.ai-ui .ai-tab-on { background-position: 100% 0 !important; box-shadow: 0 4px 16px rgba(15, 118, 110, 0.35); }
+.ai-ui :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not(.ai-quiet *) { transition: border-color 0.2s ease, box-shadow 0.2s ease; }
+.ai-ui :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not(.ai-quiet *):focus { border-color: #14b8a6; box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.2); }
+.ai-ui div[class*="h-1.5"][style*="width"] { transform-origin: left; animation: ai-grow 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+/* Icons beside section labels. */
+.ai-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; flex: none; border-radius: 0.6rem; color: #0f766e; background: linear-gradient(135deg, #ccfbf1, #e0e7ff); transition: color 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease; }
+.ai-icon svg { width: 1.05rem; height: 1.05rem; }
+.ai-card:hover .ai-icon, .ai-card:focus-within .ai-icon { color: #ffffff; background: linear-gradient(135deg, #0d9488, #6366f1); box-shadow: 0 0 16px rgba(45, 212, 191, 0.5); }
+/* The top bar sits outside .ai-ui, so its buttons bring their own light. */
+.nav-glow { white-space: nowrap; transition: box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease; }
+.nav-glow:hover { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2), 0 6px 18px rgba(20, 184, 166, 0.24); }
+
+.ai-title { text-wrap: balance; background: linear-gradient(100deg, #042f2e, #0f766e 50%, #4338ca); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* The robot on the homepage floats gently. */
+@keyframes art-float { 0%, 100% { transform: translateY(-3%); } 50% { transform: translateY(3%); } }
+@media (prefers-reduced-motion: no-preference) {
+  .art-float { animation: art-float 7s ease-in-out infinite; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-ui::before, .ai-stagger > *, .ai-rise, .ai-card.ai-ring, .ai-ui div[class*="h-1.5"][style*="width"] { animation: none; }
+  .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(.ai-quiet *) { transition: none; transform: none !important; }
+}
+@media print {
+  .ai-ui::before { display: none; }
+  .ai-card, .ai-card.ai-ring { background: none; box-shadow: none; }
+  .ai-title { background: none; color: #0f172a; }
 }

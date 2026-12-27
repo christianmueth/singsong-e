@@ -776,19 +776,19 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
 
   return (
     <div className="space-y-6">
-      <section className="rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm">
+      <section className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl space-y-3">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Simplified studio</p>
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-950">Generate a song idea, edit the session, and export from one screen.</h1>
+            <h2 className="text-3xl font-semibold tracking-tight text-slate-950">Generate a song idea, edit the session, and export from one screen.</h2>
             <p className="text-sm leading-7 text-slate-600">
               Type the kind of song you want, generate an original draft, edit lyrics and production notes, then trim and download your music from the same premium-style workspace.
             </p>
           </div>
 
-          <div className="rounded-3xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="rounded-3xl border border-teal-100 bg-teal-50/70 px-4 py-3 text-sm text-teal-950">
             <p className="font-semibold">{premiumLabel}</p>
-            <p className="mt-1 text-amber-800">
+            <p className="mt-1 text-teal-800">
               {isPremium ? "Advanced editing is active on this account." : "Core editing is available now. Premium accounts keep the same studio with billing controls and faster workflow access."}
             </p>
           </div>
@@ -828,11 +828,11 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Cloud projects</p>
             <div className="mt-3 flex flex-wrap gap-3">
               {cloudProjects.map((project) => (
-                <div key={project.id} className="min-w-[220px] rounded-3xl border border-cyan-200 bg-cyan-50 p-4 text-slate-900">
+                <div key={project.id} className="min-w-[220px] rounded-3xl border border-teal-100 bg-teal-50/60 p-4 text-slate-900">
                   <p className="text-sm font-semibold">{project.name}</p>
                   <p className="mt-1 text-xs text-slate-500">{new Date(project.savedAt).toLocaleString()}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => loadCloudProject(project.id)} className="rounded-full border border-cyan-300 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-white">Load</button>
+                    <button type="button" onClick={() => loadCloudProject(project.id)} className="rounded-full border border-teal-200 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-white">Load</button>
                     <button type="button" onClick={() => void deleteCloudProject(project.id)} className="rounded-full border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Delete</button>
                   </div>
                 </div>
@@ -844,8 +844,8 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
 
       <section className="grid gap-6 xl:grid-cols-[0.92fr_1.08fr]">
         <div className="space-y-6">
-          <div className="rounded-[1.75rem] border border-cyan-200 bg-cyan-50 p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-800">Autogenerate</p>
+          <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Autogenerate</p>
             <div className="mt-4 space-y-4">
               <label className="block text-sm font-medium text-slate-800">
                 Type of song
@@ -853,7 +853,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                   value={songType}
                   onChange={(event) => setSongType(event.target.value)}
                   placeholder="For example: moody synth-pop breakup anthem"
-                  className="mt-2 w-full rounded-2xl border border-cyan-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
+                  className="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
                 />
               </label>
 
@@ -863,7 +863,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                   value={creativeDirection}
                   onChange={(event) => setCreativeDirection(event.target.value)}
                   placeholder="Add references, lyrical themes, production goals, or energy notes."
-                  className="mt-2 min-h-[140px] w-full rounded-2xl border border-cyan-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
+                  className="mt-2 min-h-[140px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
                 />
               </label>
 
@@ -873,7 +873,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                   <select
                     value={demoAudioLength}
                     onChange={(event) => setDemoAudioLength(event.target.value as DemoAudioLength)}
-                    className="mt-2 w-full rounded-2xl border border-cyan-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
+                    className="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
                   >
                     {DEMO_AUDIO_LENGTH_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -886,7 +886,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                   <select
                     value={demoVariation}
                     onChange={(event) => setDemoVariation(event.target.value as DemoVariation)}
-                    className="mt-2 w-full rounded-2xl border border-cyan-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
+                    className="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-slate-900"
                   >
                     {DEMO_VARIATION_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
@@ -915,7 +915,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                 type="button"
                 onClick={() => void autogenerateDemoAudio(createRandomSeed())}
                 disabled={generatingDemoAudio || !canGenerate}
-                className="inline-flex rounded-full border border-cyan-300 bg-cyan-100 px-4 py-2 text-sm font-medium text-cyan-950 hover:bg-cyan-200 disabled:opacity-60"
+                className="inline-flex rounded-full border border-teal-200 bg-teal-50 px-4 py-2 text-sm font-medium text-teal-900 hover:bg-teal-100 disabled:opacity-60"
               >
                 {generatingDemoAudio ? "Generating variation..." : "Regenerate variation"}
               </button>
@@ -923,16 +923,16 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
             </div>
           </div>
 
-          <div className="rounded-[1.75rem] border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
+          <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-800">Audio editor</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Audio editor</p>
                 <p className="mt-2 text-sm text-slate-700">Upload a track, trim it, set fades, mark sections, and render a downloadable WAV.</p>
               </div>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-full border border-emerald-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-emerald-100"
+                className="rounded-full border border-teal-200 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-teal-50"
               >
                 Import audio
               </button>
@@ -955,7 +955,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                   <p className="text-xs text-slate-500">Use uploaded audio or generated demo audio here. The autogen demo becomes the active source track automatically.</p>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-dashed border-emerald-300 bg-white/70 px-4 py-5 text-sm text-slate-500">
+                <div className="rounded-2xl border border-dashed border-teal-200 bg-white/70 px-4 py-5 text-sm text-slate-500">
                   No source track loaded yet. Generate a demo or import your own audio.
                 </div>
               )}
@@ -985,7 +985,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                 <RangeField label="Playback rate" min={0.5} max={1.5} step={0.01} value={playbackRate} onChange={setPlaybackRate} />
               </div>
 
-              <div className="rounded-2xl border border-emerald-200 bg-white p-4">
+              <div className="rounded-2xl border border-teal-100 bg-white p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium text-slate-900">Section markers</p>
@@ -1027,7 +1027,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
                         </div>
                         <div className="flex flex-wrap gap-2">
                           <button type="button" onClick={() => updateStemTrack(track.id, { muted: !track.muted })} className={track.muted ? "rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700" : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900"}>Mute</button>
-                          <button type="button" onClick={() => updateStemTrack(track.id, { solo: !track.solo })} className={track.solo ? "rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-medium text-cyan-900" : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900"}>Solo</button>
+                          <button type="button" onClick={() => updateStemTrack(track.id, { solo: !track.solo })} className={track.solo ? "rounded-full border border-slate-300 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-900" : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-900"}>Solo</button>
                           <button type="button" onClick={() => removeStemTrack(track.id)} className="rounded-full border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Remove</button>
                         </div>
                       </div>
@@ -1048,7 +1048,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
         </div>
 
         <div className="space-y-6">
-          <div className="rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Song editor</p>
@@ -1089,11 +1089,11 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-[1.75rem] border border-violet-200 bg-violet-50 p-5 shadow-sm">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-violet-800">Lyrics</p>
+            <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Lyrics</p>
               <div className="mt-4 space-y-4">
                 {draft.lyricsSections.map((section, index) => (
-                  <div key={`${section.section}-${index}`} className="rounded-2xl border border-violet-200 bg-white p-4">
+                  <div key={`${section.section}-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
                     <input value={section.section} onChange={(event) => updateLyricsSection(index, "section", event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 outline-none focus:border-slate-900" />
                     <textarea value={section.lyrics} onChange={(event) => updateLyricsSection(index, "lyrics", event.target.value)} className="mt-3 min-h-[140px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
                   </div>
@@ -1101,14 +1101,14 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
               </div>
             </div>
 
-            <div className="rounded-[1.75rem] border border-amber-200 bg-amber-50 p-5 shadow-sm">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-800">Arrangement</p>
+            <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Arrangement</p>
               <div className="mt-4 space-y-4">
                 {draft.arrangementSections.map((section, index) => (
-                  <div key={`${section.section}-${index}`} className="rounded-2xl border border-amber-200 bg-white p-4">
-                    <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
-                      <input value={section.section} onChange={(event) => updateArrangementSection(index, "section", event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 outline-none focus:border-slate-900" />
-                      <input value={section.bars} type="number" min={1} max={128} onChange={(event) => updateArrangementSection(index, "bars", clampNumber(Number(event.target.value), 1, 128))} className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
+                  <div key={`${section.section}-${index}`} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
+                      <input value={section.section} onChange={(event) => updateArrangementSection(index, "section", event.target.value)} aria-label="Section name" className="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 outline-none focus:border-slate-900" />
+                      <input value={section.bars} type="number" min={1} max={128} onChange={(event) => updateArrangementSection(index, "bars", clampNumber(Number(event.target.value), 1, 128))} aria-label="Bars" title="Bars" className="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
                     </div>
                     <textarea value={section.notes} onChange={(event) => updateArrangementSection(index, "notes", event.target.value)} className="mt-3 min-h-[110px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
                   </div>
@@ -1120,30 +1120,30 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
           <div className="grid gap-6 lg:grid-cols-3">
             <ListEditorCard
               title="Sonic palette"
-              accentClassName="border-cyan-200 bg-cyan-50 text-cyan-800"
+              accentClassName="text-teal-700"
               value={draft.sonicPalette.join("\n")}
-              placeholder="Warm Juno pad\nPunchy dry kick\nWide chorus guitar"
+              placeholder={"Warm Juno pad\nPunchy dry kick\nWide chorus guitar"}
               onChange={(value) => updateListField("sonicPalette", value)}
             />
             <ListEditorCard
               title="Production checklist"
-              accentClassName="border-emerald-200 bg-emerald-50 text-emerald-800"
+              accentClassName="text-teal-700"
               value={draft.productionChecklist.join("\n")}
-              placeholder="Cut Verse 2 in half\nLayer octave vocal in chorus"
+              placeholder={"Cut Verse 2 in half\nLayer octave vocal in chorus"}
               onChange={(value) => updateListField("productionChecklist", value)}
             />
             <ListEditorCard
               title="Mix checklist"
-              accentClassName="border-rose-200 bg-rose-50 text-rose-800"
+              accentClassName="text-teal-700"
               value={draft.mixChecklist.join("\n")}
-              placeholder="Tighten low-mid build-up\nOpen chorus vocals wider"
+              placeholder={"Tighten low-mid build-up\nOpen chorus vocals wider"}
               onChange={(value) => updateListField("mixChecklist", value)}
             />
           </div>
 
-          <div className="rounded-[1.75rem] border border-fuchsia-200 bg-fuchsia-50 p-5 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-fuchsia-800">Artwork direction</p>
-            <textarea value={draft.artworkDirection} onChange={(event) => setDraft((current) => ({ ...current, artworkDirection: event.target.value }))} placeholder="Cover art, visual moodboard, or release-world notes." className="mt-4 min-h-[140px] w-full rounded-2xl border border-fuchsia-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
+          <div className="ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Artwork direction</p>
+            <textarea value={draft.artworkDirection} onChange={(event) => setDraft((current) => ({ ...current, artworkDirection: event.target.value }))} placeholder="Cover art, visual moodboard, or release-world notes." className="mt-4 min-h-[140px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
           </div>
         </div>
       </section>
@@ -1242,13 +1242,13 @@ function WaveformEditor({
   const endPercent = duration ? (clipEnd / duration) * 100 : 0;
 
   return (
-    <div className="rounded-2xl border border-emerald-200 bg-white p-4">
+    <div className="rounded-2xl border border-teal-100 bg-white p-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-slate-900">Waveform trim</p>
         <p className="text-xs text-slate-500">Drag the handles to set the in and out points.</p>
       </div>
       <div ref={containerRef} className="relative mt-4 h-28 overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 px-2 py-3">
-        <div className="pointer-events-none absolute inset-y-0 bg-cyan-400/20" style={{ left: `${startPercent}%`, width: `${Math.max(0, endPercent - startPercent)}%` }} />
+        <div className="pointer-events-none absolute inset-y-0 bg-teal-400/20" style={{ left: `${startPercent}%`, width: `${Math.max(0, endPercent - startPercent)}%` }} />
         <svg viewBox={`0 0 ${peaks.length || 1} 100`} className="h-full w-full">
           {peaks.map((peak, index) => {
             const barHeight = Math.max(4, peak * 92);
@@ -1256,8 +1256,8 @@ function WaveformEditor({
             return <rect key={index} x={index + 0.15} y={y} width={0.7} height={barHeight} rx={0.3} fill="#99f6e4" opacity="0.9" />;
           })}
         </svg>
-        <button type="button" onPointerDown={() => { dragHandleRef.current = "start"; }} className="absolute top-0 bottom-0 z-10 w-4 -translate-x-1/2 rounded-full border border-cyan-300 bg-cyan-300/80" style={{ left: `${startPercent}%` }} aria-label="Drag start handle" />
-        <button type="button" onPointerDown={() => { dragHandleRef.current = "end"; }} className="absolute top-0 bottom-0 z-10 w-4 -translate-x-1/2 rounded-full border border-cyan-300 bg-cyan-300/80" style={{ left: `${endPercent}%` }} aria-label="Drag end handle" />
+        <button type="button" onPointerDown={() => { dragHandleRef.current = "start"; }} className="absolute top-0 bottom-0 z-10 w-4 -translate-x-1/2 rounded-full border border-teal-300 bg-teal-300/80" style={{ left: `${startPercent}%` }} aria-label="Drag start handle" />
+        <button type="button" onPointerDown={() => { dragHandleRef.current = "end"; }} className="absolute top-0 bottom-0 z-10 w-4 -translate-x-1/2 rounded-full border border-teal-300 bg-teal-300/80" style={{ left: `${endPercent}%` }} aria-label="Drag end handle" />
       </div>
     </div>
   );
@@ -1277,9 +1277,9 @@ function ListEditorCard({
   onChange: (value: string) => void;
 }) {
   return (
-    <section className={`rounded-[1.75rem] border p-5 shadow-sm ${accentClassName}`}>
+    <section className={`ai-card rounded-[1.75rem] border border-slate-200 bg-white p-5 shadow-sm ${accentClassName}`}>
       <p className="text-xs font-semibold uppercase tracking-[0.16em]">{title}</p>
-      <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="mt-4 min-h-[180px] w-full rounded-2xl border border-white/70 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
+      <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="mt-4 min-h-[180px] w-full rounded-2xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900" />
     </section>
   );
 }
@@ -1312,7 +1312,7 @@ function RangeField({
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-emerald-200 bg-white px-4 py-3">
+    <div className="rounded-2xl border border-teal-100 bg-white px-4 py-3">
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">{label}</p>
       <p className="mt-2 text-sm font-medium text-slate-900">{value}</p>
     </div>
