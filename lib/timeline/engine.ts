@@ -9,7 +9,9 @@
  * sample carries an AudioContext frame number. The take is then placed on the timeline using that
  * clock minus the round-trip latency (output + input + a user offset), which differs per device.
  */
-import { beatLength, projectLength, audibleTrackIds, type Clip, type Project } from "./model";
+import { renderKey } from "./midi";
+import { beatLength, projectLength, audibleTrackIds, type Clip, type InstrumentId, type Project } from "./model";
+import { renderMidi, SYNTH_RATE } from "./synth";
 
 type TrackNodes = { gain: GainNode; pan: StereoPannerNode };
 /** One run through part of the timeline: timeline [posStart, posEnd) plays from ctxStart. */
@@ -49,6 +51,39 @@ export class TimelineEngine {
   private recording: Recording | null = null;
   private workletReady = false;
   private clicks: { accent: AudioBuffer; beat: AudioBuffer } | null = null;
+  private midiCache = new Map<string, AudioBuffer>();
+
+  /** The audio a clip plays: its recording, or for a MIDI clip its notes rendered by the synth (cached). */
+  bufferFor(clip: Clip, tempo: number): AudioBuffer | undefined {
+    if (!clip.midi) return this.buffers.get(clip.bufferId);
+    if (clip.midi.notes.length === 0) return undefined;
+    const key = renderKey(clip, tempo);
+    let buffer = this.midiCache.get(key);
+    if (buffer) {
+      // Keep recently used renders at the end so the oldest are dropped first.
+      this.midiCache.delete(key);
+    } else {
+      const data = renderMidi(clip.midi, tempo, clip.offset + clip.duration);
+      buffer = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: SYNTH_RATE });
+      buffer.copyToChannel(data, 0);
+      if (this.midiCache.size >= 64) this.midiCache.delete(this.midiCache.keys().next().value as string);
+    }
+    this.midiCache.set(key, buffer);
+    return buffer;
+  }
+
+  /** Plays one note straight away, to hear it while editing. */
+  async previewNote(instrument: InstrumentId, pitch: number, velocity = 100) {
+    const ctx = await this.ensure();
+    if (!this.master) return;
+    const data = renderMidi({ instrument, notes: [{ pitch, start: 0, length: 0.5, velocity }] }, 120, 0.6);
+    const buffer = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: SYNTH_RATE });
+    buffer.copyToChannel(data, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.master);
+    source.start();
+  }
 
   /** Creates the AudioContext on first use (it must follow a click or key press) and wakes it. */
   async ensure() {
@@ -212,7 +247,7 @@ export class TimelineEngine {
       nodes.set(track.id, gain);
     }
     for (const clip of project.clips) {
-      const buffer = this.buffers.get(clip.bufferId);
+      const buffer = this.bufferFor(clip, project.tempo);
       const destination = nodes.get(clip.trackId);
       if (buffer && destination) scheduleClip(offline, buffer, clip, destination, 0, clip.start, clipEnd(clip), 0);
     }
@@ -242,7 +277,7 @@ export class TimelineEngine {
     const beat = beatLength(project);
     this.passes.push({ ctxStart, posStart, posEnd, clickCursor: Math.ceil(posStart / beat - 1e-6) * beat });
     for (const clip of project.clips) {
-      const buffer = this.buffers.get(clip.bufferId);
+      const buffer = this.bufferFor(clip, project.tempo);
       if (!buffer) continue;
       const source = scheduleClip(this.ctx, buffer, clip, this.nodesFor(clip.trackId).gain, ctxStart, posStart, posEnd, this.ctx.currentTime);
       if (source) this.sources.push(source);

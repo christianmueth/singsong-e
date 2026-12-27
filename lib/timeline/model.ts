@@ -2,7 +2,15 @@
  * The multitrack timeline's data: tracks, clips placed on them, tempo, loop and snap.
  * Everything here is plain data and pure functions, so edits are easy to undo and to test.
  * Times are in seconds on the timeline; a clip plays `duration` seconds of its buffer from `offset`.
+ * A MIDI clip has notes instead of recorded audio; its sound is synthesized from them.
  */
+
+export type InstrumentId = "keys" | "bass" | "lead" | "pad" | "drums";
+
+/** A note in a MIDI clip. Times are in beats from the start of the clip's content. */
+export type Note = { pitch: number; start: number; length: number; velocity: number };
+
+export type MidiData = { instrument: InstrumentId; notes: Note[] };
 
 export type Clip = {
   id: string;
@@ -16,6 +24,8 @@ export type Clip = {
   duration: number;
   fadeIn: number;
   fadeOut: number;
+  /** Present on MIDI clips; `bufferId` is then unused. */
+  midi?: MidiData;
 };
 
 export type Track = {
@@ -152,6 +162,27 @@ export function splitClip(project: Project, id: string, at: number): { project: 
   const left: Clip = clampFades({ ...clip, duration: leftDuration, fadeOut: 0 });
   const right: Clip = clampFades({ ...clip, id: newId("clip"), start: at, offset: clip.offset + leftDuration, duration: clip.duration - leftDuration, fadeIn: 0 });
   return { project: { ...project, clips: project.clips.flatMap((item) => (item.id === id ? [left, right] : [item])) }, rightId: right.id };
+}
+
+/** Replaces a MIDI clip's notes or instrument. */
+export function setClipMidi(project: Project, id: string, midi: MidiData, name?: string): Project {
+  return { ...project, clips: project.clips.map((clip) => (clip.id === id && clip.midi ? { ...clip, midi, name: name ?? clip.name } : clip)) };
+}
+
+/**
+ * Changes the tempo. MIDI clips stay on the same bars and beats (their notes are in beats);
+ * recorded audio keeps its place in seconds, as in most audio editors.
+ */
+export function setTempo(project: Project, tempo: number): Project {
+  if (tempo === project.tempo) return project;
+  const factor = project.tempo / tempo;
+  return {
+    ...project,
+    tempo,
+    clips: project.clips.map((clip) =>
+      clip.midi ? clampFades({ ...clip, start: clip.start * factor, offset: clip.offset * factor, duration: clip.duration * factor, fadeIn: clip.fadeIn * factor, fadeOut: clip.fadeOut * factor }) : clip,
+    ),
+  };
 }
 
 export function updateTrack(project: Project, id: string, change: Partial<Track>): Project {

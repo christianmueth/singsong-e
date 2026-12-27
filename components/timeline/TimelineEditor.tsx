@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
+import PianoRoll from "@/components/timeline/PianoRoll";
+import { createMidiClip, freeTrackAt, instrumentLabel } from "@/lib/timeline/midi";
 import { cancelSplit, freeTracksFor, MAX_SPLIT_SECONDS, MODEL_MB, modelCached, placeStems, splitClipAudio, STEMS, type SplitStatus } from "@/lib/timeline/stems";
 import { deleteProject, lastProjectId, listProjects, loadProject, requestPersistence, saveAudio, saveProject, storageAvailable, type ProjectSummary } from "@/lib/timeline/storage";
 import {
@@ -20,7 +22,9 @@ import {
   preview,
   projectLength,
   redo,
+  setClipMidi,
   setFades,
+  setTempo,
   snapTime,
   splitClip,
   trimEnd,
@@ -29,6 +33,8 @@ import {
   updateTrack,
   type Clip,
   type History,
+  type InstrumentId,
+  type MidiData,
   type Project,
 } from "@/lib/timeline/model";
 
@@ -64,6 +70,8 @@ export default function TimelineEditor() {
   const [busy, setBusy] = useState<string | null>(null);
   const [peaksVersion, setPeaksVersion] = useState(0);
   const [split, setSplit] = useState<SplitStatus | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const noteDragRef = useRef(false);
 
   const peaksRef = useRef(new Map<string, Float32Array>());
   const dragRef = useRef<Drag | null>(null);
@@ -124,16 +132,20 @@ export default function TimelineEditor() {
     engine.setMasterVolume(masterVolume);
   }, [engine, masterVolume]);
 
-  // Mix changes apply live; arrangement changes restart playback from the playhead.
-  const arrangementKey = useMemo(() => JSON.stringify([project.clips, project.loop, project.tempo]), [project.clips, project.loop, project.tempo]);
-  const lastArrangement = useRef(arrangementKey);
+  // Mix changes apply live; arrangement changes restart playback from the playhead, once a drag ends.
+  const lastArrangement = useRef("");
+  const syncPlayback = useCallback(() => {
+    if (dragRef.current || noteDragRef.current) return;
+    const current = projectRef.current;
+    const key = JSON.stringify([current.clips, current.loop, current.tempo]);
+    if (key === lastArrangement.current) return;
+    lastArrangement.current = key;
+    if (engine.isPlaying && !engine.isRecording) engine.play(current, engine.position());
+  }, [engine]);
   useEffect(() => {
     engine.applyMix(project);
-    if (arrangementKey !== lastArrangement.current) {
-      lastArrangement.current = arrangementKey;
-      if (engine.isPlaying && !engine.isRecording && !dragRef.current) engine.play(project, engine.position());
-    }
-  }, [engine, project, arrangementKey]);
+    syncPlayback();
+  }, [engine, project, syncPlayback]);
 
   // The playhead moves every frame without re-rendering React.
   useEffect(() => {
@@ -210,6 +222,7 @@ export default function TimelineEditor() {
       projectRef.current = fresh;
       setHistory(historyOf(fresh));
       setSelectedId(null);
+      setEditingId(null);
       engine.seek(fresh, 0);
       await flushSave();
     },
@@ -245,7 +258,8 @@ export default function TimelineEditor() {
         setPeaksVersion((value) => value + 1);
         engine.seek(loaded.record.project, 0);
         setSaveState("saved");
-        const missing = loaded.record.project.clips.filter((clip) => !loaded.buffers.has(clip.bufferId)).length;
+        setEditingId(null);
+        const missing = loaded.record.project.clips.filter((clip) => !clip.midi && !loaded.buffers.has(clip.bufferId)).length;
         if (missing) toast.error(`${missing} clip${missing === 1 ? "" : "s"} lost ${missing === 1 ? "its" : "their"} audio (the browser may have cleared storage).`);
       } catch {
         toast.error("That project couldn't be opened.");
@@ -477,6 +491,53 @@ export default function TimelineEditor() {
     }
   }, [engine, registerBuffer, selectedId, split]);
 
+  /* ---------- MIDI ---------- */
+
+  const addMidiClip = useCallback(() => {
+    const current = projectRef.current;
+    const bar = barLength(current);
+    const start = Math.floor(engine.position() / bar + 1e-6) * bar;
+    const duration = bar * 4;
+    const trackId = freeTrackAt(current, start, duration, current.clips.find((clip) => clip.id === selectedId)?.trackId);
+    if (!trackId) {
+      toast.error("No track has room for a 4-bar clip at the playhead. Move the playhead or clear some space.");
+      return;
+    }
+    const clip = createMidiClip(trackId, start, duration);
+    apply((value) => addClip(value, clip));
+    setSelectedId(clip.id);
+    setEditingId(clip.id);
+  }, [apply, engine, selectedId]);
+
+  /** Note edits from the piano roll: previews while dragging, one undo step when finished. */
+  const editMidi = useCallback(
+    (clipId: string, midi: MidiData, final: boolean) => {
+      const clip = projectRef.current.clips.find((item) => item.id === clipId);
+      if (!clip?.midi) return;
+      if (!gestureRef.current) gestureRef.current = projectRef.current;
+      const before = gestureRef.current;
+      // A clip still named after its instrument follows an instrument change.
+      const name = midi.instrument !== clip.midi.instrument && clip.name === instrumentLabel(clip.midi.instrument) ? instrumentLabel(midi.instrument) : undefined;
+      if (!final) {
+        noteDragRef.current = true;
+        setHistory((value) => preview(value, setClipMidi(value.present, clipId, midi, name)));
+        return;
+      }
+      noteDragRef.current = false;
+      gestureRef.current = null;
+      const original = before.clips.find((item) => item.id === clipId)?.midi;
+      if (original && JSON.stringify(original) === JSON.stringify(midi)) {
+        setHistory((value) => preview(value, before));
+        return;
+      }
+      setHistory((value) => commit(value, setClipMidi(value.present, clipId, midi, name), before));
+    },
+    [],
+  );
+
+  const getPosition = useCallback(() => engine.position(), [engine]);
+  const audition = useCallback((instrument: InstrumentId, pitch: number, velocity: number) => void engine.previewNote(instrument, pitch, velocity), [engine]);
+
   const placeFiles = useCallback(
     async (files: FileList | File[], trackId?: string, at?: number) => {
       const list = Array.from(files).filter((file) => file.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|aac|flac|webm)$/i.test(file.name));
@@ -619,8 +680,9 @@ export default function TimelineEditor() {
         } else if (current.kind === "trim-start") {
           next = trimStart(before, clip.id, snapTime(before, clip.start + dt));
         } else if (current.kind === "trim-end") {
-          const buffer = engine.buffers.get(clip.bufferId);
-          next = trimEnd(before, clip.id, snapTime(before, clipEnd(clip) + dt), buffer?.duration ?? clip.offset + clip.duration);
+          // A MIDI clip can be lengthened freely; a recording only up to the end of its audio.
+          const limit = clip.midi ? Number.POSITIVE_INFINITY : engine.buffers.get(clip.bufferId)?.duration ?? clip.offset + clip.duration;
+          next = trimEnd(before, clip.id, snapTime(before, clipEnd(clip) + dt), limit);
         } else if (current.kind === "fade-in") {
           next = setFades(before, clip.id, { fadeIn: clip.fadeIn + dt });
         } else {
@@ -640,11 +702,12 @@ export default function TimelineEditor() {
           return;
         }
         setHistory((value) => commit(value, value.present, current.before));
+        syncPlayback();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
     },
-    [engine, pps, seekTo, timeAtClientX],
+    [engine, pps, seekTo, syncPlayback, timeAtClientX],
   );
 
   /* ---------- Mixer gestures: one undo step per slider drag ---------- */
@@ -671,6 +734,8 @@ export default function TimelineEditor() {
   const beat = beatLength(project);
   const barCount = Math.ceil(totalSeconds / bar);
   const selected = project.clips.find((clip) => clip.id === selectedId) ?? null;
+  const editingClip = project.clips.find((clip): clip is Clip & { midi: MidiData } => clip.id === editingId && Boolean(clip.midi));
+  const editingTrack = editingClip ? project.tracks.find((track) => track.id === editingClip.trackId) : undefined;
 
   return (
     <div className="relative overflow-hidden rounded-[1.75rem] border border-white/10 bg-[#06140b] text-slate-100 shadow-[0_30px_80px_rgba(3,19,10,0.35)]" aria-busy={!ready}>
@@ -761,7 +826,7 @@ export default function TimelineEditor() {
             value={project.tempo}
             onChange={(event) => {
               const tempo = Math.min(240, Math.max(40, Number(event.target.value) || 120));
-              apply((current) => ({ ...current, tempo }));
+              apply((current) => setTempo(current, tempo));
             }}
             className="w-16 rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white"
           />
@@ -782,16 +847,22 @@ export default function TimelineEditor() {
         <ToolButton label="Delete the selected clip (Delete)" onClick={deleteSelected} disabled={!selected}>
           <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </ToolButton>
+        {selected?.midi ? (
+          <button type="button" onClick={() => setEditingId(selected.id)} className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20">
+            Edit notes
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => void splitToStems()}
-          disabled={!selected || Boolean(split) || recording}
-          title="Split the selected clip into vocals, drums, bass and other, each on its own track"
+          disabled={!selected || Boolean(selected.midi) || Boolean(split) || recording}
+          title={selected?.midi ? "Stem splitting works on recorded audio, not MIDI clips" : "Split the selected clip into vocals, drums, bass and other, each on its own track"}
           className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20 disabled:opacity-40"
         >
           Split into stems
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button type="button" onClick={addMidiClip} disabled={recording} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-40">New MIDI clip</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
           <button type="button" onClick={() => void loadDemo()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Load demo loops</button>
           <button type="button" onClick={() => void exportMix()} className="rounded-full bg-teal-300 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200">Export WAV</button>
@@ -898,8 +969,18 @@ export default function TimelineEditor() {
                       startDrag(event, { kind: "move", clip, before: projectRef.current, x: event.clientX, laneTop: lanesRef.current?.getBoundingClientRect().top ?? 0 });
                     }}
                     onFocus={() => setSelectedId(clip.id)}
+                    onDoubleClick={() => {
+                      if (clip.midi) setEditingId(clip.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && clip.midi) setEditingId(clip.id);
+                    }}
                   >
-                    <ClipWave peaks={peaksRef.current.get(clip.bufferId)} offset={clip.offset} duration={clip.duration} pps={pps} color={track.color} height={TRACK_H - 8} version={peaksVersion} />
+                    {clip.midi ? (
+                      <ClipNotes clip={clip} midi={clip.midi} tempo={project.tempo} pps={pps} color={track.color} height={TRACK_H - 8} />
+                    ) : (
+                      <ClipWave peaks={peaksRef.current.get(clip.bufferId)} offset={clip.offset} duration={clip.duration} pps={pps} color={track.color} height={TRACK_H - 8} version={peaksVersion} />
+                    )}
                     <FadeShade clip={clip} pps={pps} height={TRACK_H - 8} />
                     <span className="pointer-events-none absolute left-4 top-0.5 max-w-[85%] truncate text-[10px] font-semibold text-white drop-shadow">{clip.name}</span>
                     <span title="Drag to trim" className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40" onPointerDown={(event) => { setSelectedId(clip.id); startDrag(event, { kind: "trim-start", clip, before: projectRef.current, x: event.clientX, laneTop: 0 }); }} />
@@ -916,6 +997,19 @@ export default function TimelineEditor() {
           </div>
         </div>
       </div>
+
+      {editingClip ? (
+        <PianoRoll
+          clip={editingClip}
+          tempo={project.tempo}
+          beatsPerBar={project.beatsPerBar}
+          color={editingTrack?.color ?? "#3dff63"}
+          getPosition={getPosition}
+          onChange={(midi, final) => editMidi(editingClip.id, midi, final)}
+          onAudition={audition}
+          onClose={() => setEditingId(null)}
+        />
+      ) : null}
 
       {/* Status bar */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/10 px-4 py-3 text-xs text-slate-400">
@@ -1008,6 +1102,32 @@ function ClipWave({ peaks, offset, duration, pps, color, height, version }: { pe
     }
   }, [peaks, offset, duration, width, height, color, version]);
   return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-80" style={{ width: "100%", height }} />;
+}
+
+/** A small picture of a MIDI clip's notes, scaled to fit the clip. */
+function ClipNotes({ clip, midi, tempo, pps, color, height }: { clip: Clip; midi: MidiData; tempo: number; pps: number; color: string; height: number }) {
+  const width = Math.max(4, clip.duration * pps);
+  if (midi.notes.length === 0) {
+    return <span className="pointer-events-none absolute inset-x-2 bottom-2 truncate text-[10px] text-slate-400">Double-click to add notes</span>;
+  }
+  const beat = 60 / tempo;
+  const pitches = midi.notes.map((note) => note.pitch);
+  const low = Math.min(...pitches);
+  const high = Math.max(...pitches);
+  const span = Math.max(12, high - low + 1);
+  const topPitch = high + Math.floor((span - (high - low + 1)) / 2);
+  const top = 16;
+  const rowH = (height - top - 4) / span;
+  return (
+    <svg aria-hidden="true" className="pointer-events-none absolute inset-0" width={width} height={height}>
+      {midi.notes.map((note, index) => {
+        const x = (note.start * beat - clip.offset) * pps;
+        const w = Math.max(2, note.length * beat * pps - 1);
+        if (x + w < 0 || x > width) return null;
+        return <rect key={index} x={x} y={top + (topPitch - note.pitch) * rowH} width={w} height={Math.max(2, rowH - 0.5)} rx={1} fill={color} opacity={0.5 + 0.5 * (note.velocity / 127)} />;
+      })}
+    </svg>
+  );
 }
 
 function FadeShade({ clip, pps, height }: { clip: Clip; pps: number; height: number }) {
