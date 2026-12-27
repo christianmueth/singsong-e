@@ -802,6 +802,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={saveProject} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100">Save project</button>
             <button type="button" onClick={resetStudio} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-100">New project</button>
+                <a href="/app/workspace/timeline" className="rounded-full bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700">Multitrack timeline (beta)</a>
           </div>
         </div>
 

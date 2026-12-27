@@ -1,0 +1,741 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { toast } from "sonner";
+import { demoParts } from "@/lib/timeline/demo";
+import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
+import {
+  addClip,
+  barLength,
+  beatLength,
+  clipEnd,
+  commit,
+  createProject,
+  deleteClip,
+  historyOf,
+  moveClip,
+  newId,
+  preview,
+  projectLength,
+  redo,
+  setFades,
+  snapTime,
+  splitClip,
+  trimEnd,
+  trimStart,
+  undo,
+  updateTrack,
+  type Clip,
+  type History,
+  type Project,
+} from "@/lib/timeline/model";
+
+const TRACK_H = 76;
+const HEADER_W = 236;
+const RULER_H = 30;
+const LATENCY_KEY = "singsong-e:timeline-latency-ms";
+
+type Drag =
+  | { kind: "move" | "trim-start" | "trim-end" | "fade-in" | "fade-out"; clip: Clip; before: Project; x: number; laneTop: number }
+  | { kind: "ruler"; before: Project; x: number; time: number; moved: boolean };
+
+/**
+ * SingSong-E's multitrack timeline (beta): eight tracks of audio with cut, trim, fades, loop,
+ * snap to beat, unlimited undo, microphone recording with a metronome, a mixer and WAV export.
+ */
+export default function TimelineEditor() {
+  const engineRef = useRef<TimelineEngine | null>(null);
+  if (!engineRef.current) engineRef.current = new TimelineEngine();
+  const engine = engineRef.current;
+
+  const [history, setHistory] = useState<History>(() => historyOf(createProject()));
+  const project = history.present;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [armedId, setArmedId] = useState("track-1");
+  const [metronome, setMetronome] = useState(false);
+  const [pps, setPps] = useState(60);
+  const [masterVolume, setMasterVolume] = useState(0.9);
+  const [latencyMs, setLatencyMs] = useState(0);
+  const [info, setInfo] = useState<EngineInfo | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [peaksVersion, setPeaksVersion] = useState(0);
+
+  const peaksRef = useRef(new Map<string, Float32Array>());
+  const dragRef = useRef<Drag | null>(null);
+  const gestureRef = useRef<Project | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const timeRef = useRef<HTMLSpanElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const takeCount = useRef(0);
+
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem(LATENCY_KEY));
+    if (Number.isFinite(saved)) setLatencyMs(saved);
+    engine.onEnded = () => setPlaying(false);
+    return () => {
+      engine.stop();
+      engine.onEnded = null;
+    };
+  }, [engine]);
+
+  useEffect(() => {
+    engine.metronome = metronome;
+  }, [engine, metronome]);
+
+  useEffect(() => {
+    engine.setMasterVolume(masterVolume);
+  }, [engine, masterVolume]);
+
+  // Mix changes apply live; arrangement changes restart playback from the playhead.
+  const arrangementKey = useMemo(() => JSON.stringify([project.clips, project.loop, project.tempo]), [project.clips, project.loop, project.tempo]);
+  const lastArrangement = useRef(arrangementKey);
+  useEffect(() => {
+    engine.applyMix(project);
+    if (arrangementKey !== lastArrangement.current) {
+      lastArrangement.current = arrangementKey;
+      if (engine.isPlaying && !engine.isRecording && !dragRef.current) engine.play(project, engine.position());
+    }
+  }, [engine, project, arrangementKey]);
+
+  // The playhead moves every frame without re-rendering React.
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      const position = engine.position();
+      if (playheadRef.current) playheadRef.current.style.transform = `translateX(${position * pps}px)`;
+      if (timeRef.current) timeRef.current.textContent = formatPosition(projectRef.current, position);
+      const scroller = scrollRef.current;
+      if (scroller && engine.isPlaying) {
+        const x = position * pps;
+        if (x > scroller.scrollLeft + scroller.clientWidth - 60 || x < scroller.scrollLeft) scroller.scrollLeft = Math.max(0, x - 80);
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [engine, pps]);
+
+  const apply = useCallback((change: (current: Project) => Project) => setHistory((current) => commit(current, change(current.present))), []);
+
+  const wake = useCallback(async () => {
+    await engine.ensure();
+    setInfo(engine.info());
+  }, [engine]);
+
+  const registerBuffer = useCallback(
+    (buffer: AudioBuffer) => {
+      const id = newId("buf");
+      engine.buffers.set(id, buffer);
+      peaksRef.current.set(id, computePeaks(buffer));
+      setPeaksVersion((value) => value + 1);
+      return id;
+    },
+    [engine],
+  );
+
+  /* ---------- Transport ---------- */
+
+  const togglePlay = useCallback(async () => {
+    await wake();
+    if (engine.isRecording) return;
+    if (engine.isPlaying) {
+      engine.stop();
+      setPlaying(false);
+    } else {
+      engine.play(projectRef.current, engine.position());
+      setPlaying(true);
+    }
+  }, [engine, wake]);
+
+  const finishTake = useCallback(() => {
+    const take = engine.finishRecording(latencyMs);
+    engine.stop();
+    setPlaying(false);
+    setRecording(false);
+    if (!take) {
+      toast.error("No audio was captured. Check that the microphone is allowed and working.");
+      return;
+    }
+    const bufferId = registerBuffer(take.buffer);
+    takeCount.current += 1;
+    const clip: Clip = { id: newId("clip"), trackId: armedId, bufferId, name: `Take ${takeCount.current}`, start: take.start, offset: take.offset, duration: Math.max(0.05, take.buffer.duration - take.offset), fadeIn: 0, fadeOut: 0 };
+    apply((current) => addClip(current, clip));
+    setSelectedId(clip.id);
+  }, [apply, armedId, engine, latencyMs, registerBuffer]);
+
+  const stopAll = useCallback(() => {
+    if (engine.isRecording) {
+      finishTake();
+      return;
+    }
+    engine.stop();
+    engine.seek(projectRef.current, 0);
+    setPlaying(false);
+  }, [engine, finishTake]);
+
+  const toggleRecord = useCallback(async () => {
+    await wake();
+    if (engine.isRecording) {
+      finishTake();
+      return;
+    }
+    try {
+      const from = engine.position();
+      engine.stop();
+      await engine.startRecording();
+      engine.play(projectRef.current, from);
+      setRecording(true);
+      setPlaying(true);
+    } catch (error) {
+      toast.error(error instanceof Error && error.name === "NotAllowedError" ? "Allow microphone access to record." : "The microphone couldn't be opened.");
+    }
+  }, [engine, finishTake, wake]);
+
+  const seekTo = useCallback(
+    (time: number) => {
+      engine.seek(projectRef.current, Math.max(0, time));
+    },
+    [engine],
+  );
+
+  /* ---------- Editing ---------- */
+
+  const splitSelected = useCallback(() => {
+    if (!selectedId) return;
+    const at = engine.position();
+    const result = splitClip(projectRef.current, selectedId, at);
+    if (!result.rightId) {
+      toast.message("Move the playhead inside the selected clip to cut it there.");
+      return;
+    }
+    setHistory((current) => commit(current, result.project));
+  }, [engine, selectedId]);
+
+  const deleteSelected = useCallback(() => {
+    if (!selectedId) return;
+    apply((current) => deleteClip(current, selectedId));
+    setSelectedId(null);
+  }, [apply, selectedId]);
+
+  const placeFiles = useCallback(
+    async (files: FileList | File[], trackId?: string, at?: number) => {
+      const list = Array.from(files).filter((file) => file.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|aac|flac|webm)$/i.test(file.name));
+      if (list.length === 0) return;
+      setBusy("Loading audio…");
+      try {
+        await wake();
+        let current = projectRef.current;
+        const start = at ?? engine.position();
+        let trackIndex = Math.max(0, current.tracks.findIndex((track) => track.id === (trackId ?? current.clips.find((clip) => clip.id === selectedId)?.trackId ?? current.tracks[0].id)));
+        for (const file of list) {
+          const buffer = await engine.decode(await file.arrayBuffer());
+          const bufferId = registerBuffer(buffer);
+          const track = current.tracks[Math.min(trackIndex, current.tracks.length - 1)];
+          current = addClip(current, { id: newId("clip"), trackId: track.id, bufferId, name: file.name.replace(/\.[^.]+$/, ""), start: snapTime(current, start), offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
+          trackIndex += 1;
+        }
+        const next = current;
+        setHistory((value) => commit(value, next));
+      } catch {
+        toast.error("That file couldn't be read as audio.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [engine, registerBuffer, selectedId, wake],
+  );
+
+  const loadDemo = useCallback(async () => {
+    await wake();
+    const ctx = engine.ctx;
+    if (!ctx) return;
+    const current = projectRef.current;
+    const parts = demoParts(ctx.sampleRate, current.tempo, 4, current.beatsPerBar);
+    let next: Project = { ...current, loop: { enabled: true, start: 0, end: 4 * barLength(current) } };
+    parts.forEach((part, index) => {
+      const buffer = ctx.createBuffer(1, part.data.length, ctx.sampleRate);
+      buffer.copyToChannel(part.data, 0);
+      const bufferId = registerBuffer(buffer);
+      const track = next.tracks[index];
+      next = updateTrack(next, track.id, { name: part.name });
+      next = addClip(next, { id: newId("clip"), trackId: track.id, bufferId, name: part.name, start: 0, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
+    });
+    setHistory((value) => commit(value, next));
+    toast.success("Eight demo loops loaded. Press play: if any track drifts, you'll hear doubled hits.");
+  }, [engine, registerBuffer, wake]);
+
+  const exportMix = useCallback(async () => {
+    if (projectRef.current.clips.length === 0) {
+      toast.message("Add some audio first.");
+      return;
+    }
+    setBusy("Rendering the mix…");
+    try {
+      await wake();
+      const rendered = await engine.renderMix(projectRef.current);
+      const url = URL.createObjectURL(encodeWav(rendered));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "singsong-e-mix.wav";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      toast.error("The mix couldn't be rendered.");
+    } finally {
+      setBusy(null);
+    }
+  }, [engine, wake]);
+
+  /* ---------- Keyboard shortcuts ---------- */
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        setHistory((current) => (event.shiftKey ? redo(current) : undo(current)));
+      } else if (mod && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        setHistory(redo);
+      } else if (event.code === "Space") {
+        event.preventDefault();
+        void togglePlay();
+      } else if (!mod && event.key.toLowerCase() === "s") {
+        splitSelected();
+      } else if (!mod && event.key.toLowerCase() === "r") {
+        void toggleRecord();
+      } else if (!mod && event.key.toLowerCase() === "l") {
+        apply((current) => ({ ...current, loop: { ...current.loop, enabled: !current.loop.enabled } }));
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (selectedId) {
+          event.preventDefault();
+          deleteSelected();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [apply, deleteSelected, selectedId, splitSelected, togglePlay, toggleRecord]);
+
+  /* ---------- Dragging clips and the ruler ---------- */
+
+  const timeAtClientX = useCallback(
+    (clientX: number) => {
+      const lanes = lanesRef.current;
+      if (!lanes) return 0;
+      return Math.max(0, (clientX - lanes.getBoundingClientRect().left) / pps);
+    },
+    [pps],
+  );
+
+  const startDrag = useCallback(
+    (event: ReactPointerEvent, drag: Drag) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dragRef.current = drag;
+      const onMove = (moveEvent: PointerEvent) => {
+        const current = dragRef.current;
+        if (!current) return;
+        const dt = (moveEvent.clientX - current.x) / pps;
+        if (current.kind === "ruler") {
+          if (Math.abs(moveEvent.clientX - current.x) > 4) current.moved = true;
+          if (!current.moved) return;
+          const now = snapTime(current.before, timeAtClientX(moveEvent.clientX));
+          const from = snapTime(current.before, current.time);
+          const start = Math.min(from, now);
+          const end = Math.max(from, now);
+          if (end - start > 0.05) setHistory((value) => preview(value, { ...current.before, loop: { enabled: true, start, end } }));
+          return;
+        }
+        const { clip, before } = current;
+        let next = before;
+        if (current.kind === "move") {
+          const lane = Math.floor((moveEvent.clientY - current.laneTop) / TRACK_H);
+          const track = before.tracks[Math.min(Math.max(lane, 0), before.tracks.length - 1)];
+          next = moveClip(before, clip.id, snapTime(before, clip.start + dt), track.id);
+        } else if (current.kind === "trim-start") {
+          next = trimStart(before, clip.id, snapTime(before, clip.start + dt));
+        } else if (current.kind === "trim-end") {
+          const buffer = engine.buffers.get(clip.bufferId);
+          next = trimEnd(before, clip.id, snapTime(before, clipEnd(clip) + dt), buffer?.duration ?? clip.offset + clip.duration);
+        } else if (current.kind === "fade-in") {
+          next = setFades(before, clip.id, { fadeIn: clip.fadeIn + dt });
+        } else {
+          next = setFades(before, clip.id, { fadeOut: clip.fadeOut - dt });
+        }
+        setHistory((value) => preview(value, next));
+      };
+      const onUp = (upEvent: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        const current = dragRef.current;
+        dragRef.current = null;
+        if (!current) return;
+        if (current.kind === "ruler" && !current.moved) {
+          setHistory((value) => preview(value, current.before));
+          seekTo(snapTime(current.before, timeAtClientX(upEvent.clientX)));
+          return;
+        }
+        setHistory((value) => commit(value, value.present, current.before));
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [engine, pps, seekTo, timeAtClientX],
+  );
+
+  /* ---------- Mixer gestures: one undo step per slider drag ---------- */
+
+  const beginGesture = () => {
+    if (!gestureRef.current) gestureRef.current = projectRef.current;
+  };
+  const endGesture = () => {
+    const before = gestureRef.current;
+    gestureRef.current = null;
+    if (before) setHistory((value) => commit(value, value.present, before));
+  };
+  const liveTrack = (trackId: string, change: Parameters<typeof updateTrack>[2]) => {
+    if (!gestureRef.current) gestureRef.current = projectRef.current;
+    setHistory((value) => preview(value, updateTrack(value.present, trackId, change)));
+  };
+
+  /* ---------- Layout ---------- */
+
+  const length = projectLength(project);
+  const totalSeconds = Math.max(length + barLength(project) * 4, project.loop.end + barLength(project) * 2, 40);
+  const width = Math.ceil(totalSeconds * pps);
+  const bar = barLength(project);
+  const beat = beatLength(project);
+  const barCount = Math.ceil(totalSeconds / bar);
+  const selected = project.clips.find((clip) => clip.id === selectedId) ?? null;
+
+  return (
+    <div className="overflow-hidden rounded-[1.75rem] border border-white/10 bg-[#06140b] text-slate-100 shadow-[0_30px_80px_rgba(3,19,10,0.35)]">
+      {/* Transport and tools */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-3 sm:px-4">
+        <div className="flex items-center gap-1.5">
+          <ToolButton label={playing && !recording ? "Pause (Space)" : "Play (Space)"} onClick={() => void togglePlay()} active={playing && !recording} disabled={recording}>
+            {playing && !recording ? <path d="M7 5h3v14H7zM14 5h3v14h-3z" /> : <path d="M7 4.5v15l12-7.5z" />}
+          </ToolButton>
+          <ToolButton label="Stop and go to start" onClick={stopAll}>
+            <path d="M6 6h12v12H6z" />
+          </ToolButton>
+          <ToolButton label={recording ? "Stop recording (R)" : "Record on the armed track (R)"} onClick={() => void toggleRecord()} active={recording} danger>
+            <circle cx="12" cy="12" r="6" />
+          </ToolButton>
+        </div>
+        <span ref={timeRef} className="min-w-[9.5rem] rounded-lg bg-black/40 px-3 py-1.5 font-mono text-sm tabular-nums text-teal-300" aria-live="off">
+          1.1 · 0:00.000
+        </span>
+        <label className="flex items-center gap-1.5 text-xs text-slate-300">
+          BPM
+          <input
+            type="number"
+            min={40}
+            max={240}
+            value={project.tempo}
+            onChange={(event) => {
+              const tempo = Math.min(240, Math.max(40, Number(event.target.value) || 120));
+              apply((current) => ({ ...current, tempo }));
+            }}
+            className="w-16 rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white"
+          />
+        </label>
+        <Toggle on={metronome} onClick={() => void wake().then(() => setMetronome((value) => !value))}>Metronome</Toggle>
+        <Toggle on={project.snap} onClick={() => apply((current) => ({ ...current, snap: !current.snap }))}>Snap to beat</Toggle>
+        <Toggle on={project.loop.enabled} onClick={() => apply((current) => ({ ...current, loop: { ...current.loop, enabled: !current.loop.enabled } }))}>Loop (L)</Toggle>
+        <span className="mx-1 hidden h-6 w-px bg-white/10 sm:block" />
+        <ToolButton label="Undo (Ctrl+Z)" onClick={() => setHistory(undo)} disabled={history.past.length === 0}>
+          <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </ToolButton>
+        <ToolButton label="Redo (Ctrl+Shift+Z)" onClick={() => setHistory(redo)} disabled={history.future.length === 0}>
+          <path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </ToolButton>
+        <ToolButton label="Cut the selected clip at the playhead (S)" onClick={splitSelected} disabled={!selected}>
+          <path d="M6 4v16M18 4v16M6 12h12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </ToolButton>
+        <ToolButton label="Delete the selected clip (Delete)" onClick={deleteSelected} disabled={!selected}>
+          <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </ToolButton>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
+          <button type="button" onClick={() => void loadDemo()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Load demo loops</button>
+          <button type="button" onClick={() => void exportMix()} className="rounded-full bg-teal-300 px-3 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200">Export WAV</button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="audio/*"
+            multiple
+            hidden
+            onChange={(event) => {
+              if (event.target.files) void placeFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Tracks */}
+      <div className="flex">
+        <div className="shrink-0 border-r border-white/10 bg-black/20" style={{ width: HEADER_W }}>
+          <div style={{ height: RULER_H }} className="flex items-center justify-between border-b border-white/10 px-3 text-[11px] uppercase tracking-[0.14em] text-slate-400">
+            <span>Tracks</span>
+            <label className="flex items-center gap-1 normal-case tracking-normal" title="Zoom">
+              <span className="sr-only">Zoom</span>
+              <input type="range" min={20} max={240} value={pps} onChange={(event) => setPps(Number(event.target.value))} className="w-20" />
+            </label>
+          </div>
+          {project.tracks.map((track) => (
+            <div key={track.id} style={{ height: TRACK_H }} className="flex flex-col justify-center gap-1.5 border-b border-white/5 px-3">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: track.color, boxShadow: `0 0 8px ${track.color}` }} />
+                <input
+                  value={track.name}
+                  onFocus={beginGesture}
+                  onChange={(event) => liveTrack(track.id, { name: event.target.value })}
+                  onBlur={endGesture}
+                  aria-label="Track name"
+                  className="min-w-0 flex-1 truncate rounded bg-transparent px-1 text-sm font-medium text-white outline-none focus:bg-black/40"
+                />
+                <SmallToggle on={track.mute} onClick={() => apply((current) => updateTrack(current, track.id, { mute: !track.mute }))} label="Mute" tone="amber">M</SmallToggle>
+                <SmallToggle on={track.solo} onClick={() => apply((current) => updateTrack(current, track.id, { solo: !track.solo }))} label="Solo" tone="teal">S</SmallToggle>
+                <SmallToggle on={armedId === track.id} onClick={() => setArmedId(track.id)} label="Arm for recording" tone="red">●</SmallToggle>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                <span>Vol</span>
+                <input type="range" min={0} max={1.5} step={0.01} value={track.volume} aria-label={`${track.name} volume`} onPointerDown={beginGesture} onPointerUp={endGesture} onKeyUp={endGesture} onChange={(event) => liveTrack(track.id, { volume: Number(event.target.value) })} className="w-20" />
+                <span>Pan</span>
+                <input type="range" min={-1} max={1} step={0.01} value={track.pan} aria-label={`${track.name} pan`} onPointerDown={beginGesture} onPointerUp={endGesture} onKeyUp={endGesture} onDoubleClick={() => apply((current) => updateTrack(current, track.id, { pan: 0 }))} onChange={(event) => liveTrack(track.id, { pan: Number(event.target.value) })} className="w-14" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-auto">
+          <div className="relative" style={{ width }}>
+            {/* Ruler: click to move the playhead, drag to set the loop. */}
+            <div
+              style={{ height: RULER_H }}
+              className="relative cursor-pointer select-none border-b border-white/10 bg-black/30"
+              onPointerDown={(event) => startDrag(event, { kind: "ruler", before: projectRef.current, x: event.clientX, time: timeAtClientX(event.clientX), moved: false })}
+            >
+              {project.loop.enabled ? (
+                <div className="absolute inset-y-0 bg-teal-400/20 ring-1 ring-inset ring-teal-300/60" style={{ left: project.loop.start * pps, width: (project.loop.end - project.loop.start) * pps }} />
+              ) : null}
+              {Array.from({ length: barCount }, (_, index) => (
+                <div key={index} className="absolute inset-y-0 border-l border-white/20 pl-1 text-[10px] leading-[30px] text-slate-400" style={{ left: index * bar * pps }}>
+                  {index + 1}
+                </div>
+              ))}
+            </div>
+
+            {/* Lanes */}
+            <div ref={lanesRef} className="relative" style={{ height: TRACK_H * project.tracks.length }}>
+              <div
+                className="absolute inset-0"
+                style={{
+                  backgroundImage: `repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0 1px, transparent 1px ${bar * pps}px), repeating-linear-gradient(90deg, rgba(255,255,255,0.035) 0 1px, transparent 1px ${beat * pps}px), repeating-linear-gradient(180deg, transparent 0 ${TRACK_H - 1}px, rgba(255,255,255,0.05) ${TRACK_H - 1}px ${TRACK_H}px)`,
+                }}
+                onPointerDown={(event) => {
+                  setSelectedId(null);
+                  seekTo(snapTime(projectRef.current, timeAtClientX(event.clientX)));
+                }}
+              />
+              {project.clips.map((clip) => {
+                const trackIndex = project.tracks.findIndex((track) => track.id === clip.trackId);
+                const track = project.tracks[trackIndex];
+                if (!track) return null;
+                const left = clip.start * pps;
+                const clipWidth = Math.max(4, clip.duration * pps);
+                const isSelected = clip.id === selectedId;
+                return (
+                  <div
+                    key={clip.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${clip.name} on ${track.name}`}
+                    aria-pressed={isSelected}
+                    className={`absolute cursor-grab overflow-hidden rounded-md border active:cursor-grabbing ${isSelected ? "z-10 border-white ring-2 ring-teal-300" : "border-white/20"}`}
+                    style={{ left, width: clipWidth, top: trackIndex * TRACK_H + 4, height: TRACK_H - 8, background: `${track.color}22` }}
+                    onPointerDown={(event) => {
+                      setSelectedId(clip.id);
+                      startDrag(event, { kind: "move", clip, before: projectRef.current, x: event.clientX, laneTop: lanesRef.current?.getBoundingClientRect().top ?? 0 });
+                    }}
+                    onFocus={() => setSelectedId(clip.id)}
+                  >
+                    <ClipWave peaks={peaksRef.current.get(clip.bufferId)} offset={clip.offset} duration={clip.duration} pps={pps} color={track.color} height={TRACK_H - 8} version={peaksVersion} />
+                    <FadeShade clip={clip} pps={pps} height={TRACK_H - 8} />
+                    <span className="pointer-events-none absolute left-4 top-0.5 max-w-[85%] truncate text-[10px] font-semibold text-white drop-shadow">{clip.name}</span>
+                    <span title="Drag to trim" className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40" onPointerDown={(event) => { setSelectedId(clip.id); startDrag(event, { kind: "trim-start", clip, before: projectRef.current, x: event.clientX, laneTop: 0 }); }} />
+                    <span title="Drag to trim" className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40" onPointerDown={(event) => { setSelectedId(clip.id); startDrag(event, { kind: "trim-end", clip, before: projectRef.current, x: event.clientX, laneTop: 0 }); }} />
+                    <span title="Drag to fade in" className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-full border border-white bg-[#06140b]" style={{ left: Math.max(5, clip.fadeIn * pps) }} onPointerDown={(event) => { setSelectedId(clip.id); startDrag(event, { kind: "fade-in", clip, before: projectRef.current, x: event.clientX, laneTop: 0 }); }} />
+                    <span title="Drag to fade out" className="absolute top-0 h-2.5 w-2.5 translate-x-1/2 cursor-ew-resize rounded-full border border-white bg-[#06140b]" style={{ right: Math.max(5, clip.fadeOut * pps) }} onPointerDown={(event) => { setSelectedId(clip.id); startDrag(event, { kind: "fade-out", clip, before: projectRef.current, x: event.clientX, laneTop: 0 }); }} />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Playhead */}
+            <div ref={playheadRef} className="pointer-events-none absolute left-0 top-0 z-20 h-full w-px bg-teal-300 shadow-[0_0_8px_#3dff63]" />
+          </div>
+        </div>
+      </div>
+
+      {/* Status bar */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/10 px-4 py-3 text-xs text-slate-400">
+        <label className="flex items-center gap-2">
+          Master
+          <input type="range" min={0} max={1.2} step={0.01} value={masterVolume} onChange={(event) => setMasterVolume(Number(event.target.value))} className="w-24" />
+        </label>
+        <label className="flex items-center gap-2" title="If your recordings land late, raise this; if early, lower it.">
+          Recording latency fix
+          <input
+            type="number"
+            step={1}
+            value={latencyMs}
+            onChange={(event) => {
+              const value = Number(event.target.value) || 0;
+              setLatencyMs(value);
+              window.localStorage.setItem(LATENCY_KEY, String(value));
+            }}
+            className="w-16 rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-white"
+          />
+          ms
+        </label>
+        <span>
+          {info
+            ? `Audio: ${(info.sampleRate / 1000).toFixed(1)} kHz · output latency ${Math.round((info.baseLatency + info.outputLatency) * 1000)} ms`
+            : "Audio starts when you press play, record or load audio."}
+        </span>
+        <span>{project.clips.length} clips · {project.tracks.length} tracks</span>
+        {busy ? <span className="text-teal-300">{busy}</span> : null}
+        <span className="ml-auto hidden lg:inline">Space play · R record · S cut · L loop · Ctrl+Z undo · drag the ruler to loop · drop audio files on the timeline</span>
+      </div>
+      <DropZone onFiles={(files, clientX, clientY) => {
+        const lanes = lanesRef.current;
+        if (!lanes) return void placeFiles(files);
+        const rect = lanes.getBoundingClientRect();
+        const index = Math.floor((clientY - rect.top) / TRACK_H);
+        const track = projectRef.current.tracks[index];
+        const inside = clientX >= rect.left && index >= 0 && index < projectRef.current.tracks.length;
+        void placeFiles(files, inside ? track?.id : undefined, inside ? timeAtClientX(clientX) : undefined);
+      }} />
+    </div>
+  );
+}
+
+/** Lets people drop audio files anywhere on the page; the drop position picks the track and time. */
+function DropZone({ onFiles }: { onFiles: (files: FileList, clientX: number, clientY: number) => void }) {
+  useEffect(() => {
+    const over = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault();
+      onFiles(event.dataTransfer.files, event.clientX, event.clientY);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [onFiles]);
+  return null;
+}
+
+function ClipWave({ peaks, offset, duration, pps, color, height, version }: { peaks?: Float32Array; offset: number; duration: number; pps: number; color: string; height: number; version: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const width = Math.min(8000, Math.max(4, Math.round(duration * pps)));
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || !peaks) return;
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.scale(ratio, ratio);
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = color;
+    const mid = height / 2 + 5;
+    const scale = (height - 16) / 2;
+    const perPixel = duration / width;
+    for (let x = 0; x < width; x += 1) {
+      const from = Math.floor((offset + x * perPixel) * 200);
+      const to = Math.max(from + 1, Math.floor((offset + (x + 1) * perPixel) * 200));
+      let max = 0;
+      for (let i = from; i < to && i < peaks.length; i += 1) if (peaks[i] > max) max = peaks[i];
+      const h = Math.max(0.5, max * scale);
+      context.fillRect(x, mid - h, 1, h * 2);
+    }
+  }, [peaks, offset, duration, width, height, color, version]);
+  return <canvas ref={ref} aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-80" style={{ width: "100%", height }} />;
+}
+
+function FadeShade({ clip, pps, height }: { clip: Clip; pps: number; height: number }) {
+  const width = clip.duration * pps;
+  const fi = clip.fadeIn * pps;
+  const fo = clip.fadeOut * pps;
+  if (fi <= 0 && fo <= 0) return null;
+  return (
+    <svg aria-hidden="true" className="pointer-events-none absolute inset-0" width={width} height={height}>
+      {fi > 0 ? <polygon points={`0,0 ${fi},0 0,${height}`} fill="rgba(0,0,0,0.55)" /> : null}
+      {fi > 0 ? <line x1={0} y1={height} x2={fi} y2={0} stroke="white" strokeWidth={1} /> : null}
+      {fo > 0 ? <polygon points={`${width},0 ${width - fo},0 ${width},${height}`} fill="rgba(0,0,0,0.55)" /> : null}
+      {fo > 0 ? <line x1={width - fo} y1={0} x2={width} y2={height} stroke="white" strokeWidth={1} /> : null}
+    </svg>
+  );
+}
+
+function ToolButton({ label, onClick, children, active = false, disabled = false, danger = false }: { label: string; onClick: () => void; children: React.ReactNode; active?: boolean; disabled?: boolean; danger?: boolean }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex h-9 w-9 items-center justify-center rounded-lg border disabled:opacity-35 ${active ? (danger ? "border-red-400 bg-red-500 text-white shadow-[0_0_14px_rgba(239,68,68,0.7)]" : "border-teal-300 bg-teal-300 text-slate-950 shadow-[0_0_14px_rgba(61,255,99,0.6)]") : danger ? "border-white/15 bg-white/5 text-red-400 hover:bg-white/10" : "border-white/15 bg-white/5 text-white hover:bg-white/10"}`}
+    >
+      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">{children}</svg>
+    </button>
+  );
+}
+
+function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={`rounded-full border px-3 py-1.5 text-xs font-medium ${on ? "border-teal-300 bg-teal-300/15 text-teal-200" : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"}`}>
+      {children}
+    </button>
+  );
+}
+
+function SmallToggle({ on, onClick, label, tone, children }: { on: boolean; onClick: () => void; label: string; tone: "amber" | "teal" | "red"; children: React.ReactNode }) {
+  const onClass = tone === "amber" ? "border-amber-300 bg-amber-300 text-slate-950" : tone === "teal" ? "border-teal-300 bg-teal-300 text-slate-950" : "border-red-400 bg-red-500 text-white";
+  return (
+    <button type="button" title={label} aria-label={label} aria-pressed={on} onClick={onClick} className={`flex h-6 w-6 items-center justify-center rounded border text-[10px] font-bold ${on ? onClass : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"}`}>
+      {children}
+    </button>
+  );
+}
+
+function formatPosition(project: Project, seconds: number) {
+  const bar = barLength(project);
+  const beat = beatLength(project);
+  const barNumber = Math.floor(seconds / bar) + 1;
+  const beatNumber = Math.floor((seconds % bar) / beat + 1e-6) + 1;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds - minutes * 60;
+  return `${barNumber}.${beatNumber} · ${minutes}:${rest.toFixed(3).padStart(6, "0")}`;
+}

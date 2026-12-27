@@ -1,0 +1,189 @@
+/**
+ * The multitrack timeline's data: tracks, clips placed on them, tempo, loop and snap.
+ * Everything here is plain data and pure functions, so edits are easy to undo and to test.
+ * Times are in seconds on the timeline; a clip plays `duration` seconds of its buffer from `offset`.
+ */
+
+export type Clip = {
+  id: string;
+  trackId: string;
+  bufferId: string;
+  name: string;
+  /** Where the clip starts on the timeline, in seconds. */
+  start: number;
+  /** Where in the audio buffer the clip starts playing, in seconds. */
+  offset: number;
+  duration: number;
+  fadeIn: number;
+  fadeOut: number;
+};
+
+export type Track = {
+  id: string;
+  name: string;
+  color: string;
+  /** 0 to 1.5, where 1 is unity gain. */
+  volume: number;
+  /** -1 (left) to 1 (right). */
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+};
+
+export type Project = {
+  tempo: number;
+  beatsPerBar: number;
+  tracks: Track[];
+  clips: Clip[];
+  loop: { enabled: boolean; start: number; end: number };
+  snap: boolean;
+};
+
+export const TRACK_COUNT = 8;
+export const MIN_CLIP = 0.05;
+const COLORS = ["#3dff63", "#22d3ee", "#a78bfa", "#fbbf24", "#f472b6", "#60a5fa", "#fb923c", "#a3e635"];
+
+let counter = 0;
+export function newId(prefix: string) {
+  counter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${counter.toString(36)}`;
+}
+
+export function createProject(): Project {
+  return {
+    tempo: 120,
+    beatsPerBar: 4,
+    tracks: Array.from({ length: TRACK_COUNT }, (_, index) => ({
+      id: `track-${index + 1}`,
+      name: `Track ${index + 1}`,
+      color: COLORS[index % COLORS.length],
+      volume: 0.8,
+      pan: 0,
+      mute: false,
+      solo: false,
+    })),
+    clips: [],
+    loop: { enabled: false, start: 0, end: 8 },
+    snap: true,
+  };
+}
+
+export function beatLength(project: Pick<Project, "tempo">) {
+  return 60 / project.tempo;
+}
+
+export function barLength(project: Pick<Project, "tempo" | "beatsPerBar">) {
+  return beatLength(project) * project.beatsPerBar;
+}
+
+/** Rounds a time to the nearest beat when snap is on. */
+export function snapTime(project: Pick<Project, "tempo" | "snap">, time: number, force = false) {
+  if (!project.snap && !force) return Math.max(0, time);
+  const beat = beatLength(project);
+  return Math.max(0, Math.round(time / beat) * beat);
+}
+
+export function clipEnd(clip: Clip) {
+  return clip.start + clip.duration;
+}
+
+/** The end of the last clip, or one bar if the timeline is empty. */
+export function projectLength(project: Project) {
+  return project.clips.reduce((max, clip) => Math.max(max, clipEnd(clip)), 0) || barLength(project);
+}
+
+/** Tracks you can hear: muted tracks are silent, and if any track is soloed only soloed tracks play. */
+export function audibleTrackIds(project: Project) {
+  const anySolo = project.tracks.some((track) => track.solo);
+  return new Set(project.tracks.filter((track) => !track.mute && (!anySolo || track.solo)).map((track) => track.id));
+}
+
+function clampFades(clip: Clip): Clip {
+  const fadeIn = Math.min(Math.max(0, clip.fadeIn), clip.duration);
+  const fadeOut = Math.min(Math.max(0, clip.fadeOut), clip.duration - fadeIn);
+  return { ...clip, fadeIn, fadeOut };
+}
+
+function updateClip(project: Project, id: string, change: (clip: Clip) => Clip): Project {
+  return { ...project, clips: project.clips.map((clip) => (clip.id === id ? clampFades(change(clip)) : clip)) };
+}
+
+export function addClip(project: Project, clip: Clip): Project {
+  return { ...project, clips: [...project.clips, clampFades(clip)] };
+}
+
+export function deleteClip(project: Project, id: string): Project {
+  return { ...project, clips: project.clips.filter((clip) => clip.id !== id) };
+}
+
+export function moveClip(project: Project, id: string, start: number, trackId?: string): Project {
+  return updateClip(project, id, (clip) => ({ ...clip, start: Math.max(0, start), trackId: trackId ?? clip.trackId }));
+}
+
+/** Moves the clip's left edge, keeping the audio where it is on the timeline. */
+export function trimStart(project: Project, id: string, newStart: number): Project {
+  return updateClip(project, id, (clip) => {
+    const end = clipEnd(clip);
+    // The left edge can't go before the start of the audio, before 0, or past the right edge.
+    const earliest = Math.max(0, clip.start - clip.offset);
+    const start = Math.min(Math.max(newStart, earliest), end - MIN_CLIP);
+    return { ...clip, start, offset: clip.offset + (start - clip.start), duration: end - start };
+  });
+}
+
+/** Moves the clip's right edge; it can't run past the end of the audio. */
+export function trimEnd(project: Project, id: string, newEnd: number, bufferDuration: number): Project {
+  return updateClip(project, id, (clip) => {
+    const latest = clip.start + (bufferDuration - clip.offset);
+    const end = Math.max(Math.min(newEnd, latest), clip.start + MIN_CLIP);
+    return { ...clip, duration: end - clip.start };
+  });
+}
+
+export function setFades(project: Project, id: string, fades: { fadeIn?: number; fadeOut?: number }): Project {
+  return updateClip(project, id, (clip) => ({ ...clip, fadeIn: fades.fadeIn ?? clip.fadeIn, fadeOut: fades.fadeOut ?? clip.fadeOut }));
+}
+
+/** Cuts a clip in two at a timeline time. Returns the project unchanged if the time is not inside it. */
+export function splitClip(project: Project, id: string, at: number): { project: Project; rightId: string | null } {
+  const clip = project.clips.find((item) => item.id === id);
+  if (!clip || at <= clip.start + MIN_CLIP || at >= clipEnd(clip) - MIN_CLIP) return { project, rightId: null };
+  const leftDuration = at - clip.start;
+  const left: Clip = clampFades({ ...clip, duration: leftDuration, fadeOut: 0 });
+  const right: Clip = clampFades({ ...clip, id: newId("clip"), start: at, offset: clip.offset + leftDuration, duration: clip.duration - leftDuration, fadeIn: 0 });
+  return { project: { ...project, clips: project.clips.flatMap((item) => (item.id === id ? [left, right] : [item])) }, rightId: right.id };
+}
+
+export function updateTrack(project: Project, id: string, change: Partial<Track>): Project {
+  return { ...project, tracks: project.tracks.map((track) => (track.id === id ? { ...track, ...change } : track)) };
+}
+
+/* Undo history: every committed edit is kept, with no limit. */
+export type History = { past: Project[]; present: Project; future: Project[] };
+
+export function historyOf(project: Project): History {
+  return { past: [], present: project, future: [] };
+}
+
+/** Records an edit. `before` lets a drag record the state from before it started. */
+export function commit(history: History, next: Project, before: Project = history.present): History {
+  if (next === before) return { ...history, present: next };
+  return { past: [...history.past, before], present: next, future: [] };
+}
+
+/** Changes the present without recording it (used while dragging). */
+export function preview(history: History, next: Project): History {
+  return { ...history, present: next };
+}
+
+export function undo(history: History): History {
+  const previous = history.past[history.past.length - 1];
+  if (!previous) return history;
+  return { past: history.past.slice(0, -1), present: previous, future: [history.present, ...history.future] };
+}
+
+export function redo(history: History): History {
+  const next = history.future[0];
+  if (!next) return history;
+  return { past: [...history.past, history.present], present: next, future: history.future.slice(1) };
+}
