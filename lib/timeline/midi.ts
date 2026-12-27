@@ -1,28 +1,26 @@
 /** MIDI clips: the built-in instruments, creating clips and editing notes. Pure functions. */
 import { clipEnd, newId, type Clip, type InstrumentId, type MidiData, type Note, type Project } from "./model";
-import { DRUM_NAMES } from "./synth";
+import { CATEGORIES, DRUM_NAMES, DRUM_ROWS, getInstrument, INSTRUMENT_DEFS, isDrumKit } from "./instruments";
 
-export const INSTRUMENTS: { id: InstrumentId; label: string }[] = [
-  { id: "keys", label: "Piano" },
-  { id: "bass", label: "Bass" },
-  { id: "lead", label: "Synth lead" },
-  { id: "pad", label: "Pad" },
-  { id: "drums", label: "Drums" },
-];
+export { isDrumKit } from "./instruments";
 
-export const instrumentLabel = (id: InstrumentId) => INSTRUMENTS.find((item) => item.id === id)?.label ?? "MIDI";
+export const INSTRUMENTS = INSTRUMENT_DEFS.map((def) => ({ id: def.id, label: def.label, category: def.category }));
+
+/** Instruments grouped for menus: Keys, Bass, Guitar & plucked, Orchestral, Synths, Drums. */
+export const INSTRUMENT_GROUPS = CATEGORIES.map((category) => ({ category, items: INSTRUMENTS.filter((item) => item.category === category) }));
+
+export const instrumentLabel = (id: InstrumentId) => getInstrument(id).label;
 
 /** Rows of the piano roll, top to bottom. */
 export function rowsFor(instrument: InstrumentId): number[] {
-  // Cymbals at the top, then toms, then snare and kick at the bottom.
-  if (instrument === "drums") return [49, 51, 46, 42, 50, 47, 43, 39, 38, 37, 36];
-  return Array.from({ length: 96 - 24 + 1 }, (_, index) => 96 - index);
+  if (isDrumKit(instrument)) return DRUM_ROWS;
+  return Array.from({ length: 108 - 21 + 1 }, (_, index) => 108 - index);
 }
 
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export const isBlackKey = (pitch: number) => [1, 3, 6, 8, 10].includes(((pitch % 12) + 12) % 12);
 export const pitchName = (pitch: number) => `${NAMES[((pitch % 12) + 12) % 12]}${Math.floor(pitch / 12) - 1}`;
-export const rowLabel = (instrument: InstrumentId, pitch: number) => (instrument === "drums" ? DRUM_NAMES[pitch] ?? pitchName(pitch) : pitchName(pitch));
+export const rowLabel = (instrument: InstrumentId, pitch: number) => (isDrumKit(instrument) ? DRUM_NAMES[pitch] ?? pitchName(pitch) : pitchName(pitch));
 
 /** A new, empty MIDI clip. */
 export function createMidiClip(trackId: string, start: number, duration: number, instrument: InstrumentId = "keys"): Clip {

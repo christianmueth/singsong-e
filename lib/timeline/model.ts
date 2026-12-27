@@ -5,7 +5,8 @@
  * A MIDI clip has notes instead of recorded audio; its sound is synthesized from them.
  */
 
-export type InstrumentId = "keys" | "bass" | "lead" | "pad" | "drums";
+/** An instrument from instruments.ts, such as "piano", "fingerbass" or "drums808". */
+export type InstrumentId = string;
 
 /** A note in a MIDI clip. Times are in beats from the start of the clip's content. */
 export type Note = { pitch: number; start: number; length: number; velocity: number };

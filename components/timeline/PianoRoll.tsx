@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { addNote, INSTRUMENTS, isBlackKey, removeNote, replaceNote, rowLabel, rowsFor, snapDown, snapRound } from "@/lib/timeline/midi";
+import { addNote, INSTRUMENT_GROUPS, isBlackKey, isDrumKit, removeNote, replaceNote, rowLabel, rowsFor, snapDown, snapRound } from "@/lib/timeline/midi";
 import type { Clip, InstrumentId, MidiData, Note } from "@/lib/timeline/model";
 
 const ROW_H = 16;
@@ -33,7 +33,7 @@ type Props = {
  */
 export default function PianoRoll({ clip, tempo, beatsPerBar, color, getPosition, onChange, onAudition, onClose }: Props) {
   const { midi } = clip;
-  const drums = midi.instrument === "drums";
+  const drums = isDrumKit(midi.instrument);
   const rows = useMemo(() => rowsFor(midi.instrument), [midi.instrument]);
   const [grid, setGrid] = useState(0.25);
   const [beatW, setBeatW] = useState(56);
@@ -199,13 +199,22 @@ export default function PianoRoll({ clip, tempo, beatsPerBar, color, getPosition
           Instrument
           <select
             value={midi.instrument}
-            onChange={(event) => onChange({ ...midi, instrument: event.target.value as InstrumentId }, true)}
+            onChange={(event) => {
+              const instrument = event.target.value as InstrumentId;
+              onChange({ ...midi, instrument }, true);
+              // Play a sample so the new sound is heard straight away.
+              onAudition(instrument, isDrumKit(instrument) ? 38 : 60, 100);
+            }}
             className="rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white"
           >
-            {INSTRUMENTS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
+            {INSTRUMENT_GROUPS.map((group) => (
+              <optgroup key={group.category} label={group.category}>
+                {group.items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { INSTRUMENTS } from "@/lib/timeline/midi";
+import { INSTRUMENT_GROUPS } from "@/lib/timeline/midi";
 import type { InstrumentId } from "@/lib/timeline/model";
 import { MAX_BARS } from "@/lib/timeline/generate";
 
@@ -10,7 +10,11 @@ export type GenerateForm = { prompt: string; instrument: InstrumentId; startBar:
 const EXAMPLES: { label: string; prompt: string; instrument: InstrumentId }[] = [
   { label: "Bassline", prompt: "A groovy bassline that locks to the kick and outlines the chords", instrument: "bass" },
   { label: "Drum beat", prompt: "A punchy pop drum beat with a small fill at the end", instrument: "drums" },
-  { label: "Chords", prompt: "Warm, spread piano chords with a gentle rhythm", instrument: "keys" },
+  { label: "Piano chords", prompt: "Warm, spread piano chords with a gentle rhythm", instrument: "piano" },
+  { label: "Guitar strum", prompt: "A strummed acoustic guitar rhythm part playing full chords", instrument: "steelguitar" },
+  { label: "Strings", prompt: "Lush, sustained string chords that swell into each bar", instrument: "strings" },
+  { label: "808 beat", prompt: "A trap beat with rolling hi-hats, a boomy kick and a snappy clap", instrument: "drums808" },
+  { label: "Funky bass", prompt: "A syncopated slap-style funk bassline with octave jumps", instrument: "fingerbass" },
   { label: "Hook", prompt: "A catchy, memorable synth hook that leaves space", instrument: "lead" },
   { label: "Pad", prompt: "Slow, sustained pad chords that glue the song together", instrument: "pad" },
 ];
@@ -106,10 +110,14 @@ export default function GeneratePanel({ initial, onDetect, onGenerate, canReplac
           <label className="flex flex-col gap-1 text-xs text-slate-300">
             Instrument
             <select value={form.instrument} onChange={(event) => set("instrument", event.target.value as InstrumentId)} className={field}>
-              {INSTRUMENTS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
+              {INSTRUMENT_GROUPS.map((group) => (
+                <optgroup key={group.category} label={group.category}>
+                  {group.items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>

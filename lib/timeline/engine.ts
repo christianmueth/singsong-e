@@ -9,6 +9,7 @@
  * sample carries an AudioContext frame number. The take is then placed on the timeline using that
  * clock minus the round-trip latency (output + input + a user offset), which differs per device.
  */
+import { isDrumKit } from "./instruments";
 import { renderKey } from "./midi";
 import { beatLength, projectLength, audibleTrackIds, type Clip, type InstrumentId, type Project } from "./model";
 import { renderMidi, SYNTH_RATE } from "./synth";
@@ -263,7 +264,7 @@ export class TimelineEngine {
     const audible = audibleTrackIds(project);
     for (const clip of project.clips) {
       const track = project.tracks.find((item) => item.id === clip.trackId);
-      if (!track || !audible.has(track.id) || clip.midi?.instrument === "drums" || /^drums$/i.test(track.name)) continue;
+      if (!track || !audible.has(track.id) || (clip.midi && isDrumKit(clip.midi.instrument)) || /^drums$/i.test(track.name)) continue;
       const buffer = this.bufferFor(clip, project.tempo);
       if (buffer) scheduleClip(offline, buffer, clip, offline.destination, 0, start, end, 0);
     }
