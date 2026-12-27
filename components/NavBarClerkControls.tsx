@@ -13,7 +13,7 @@ export default function NavBarClerkControls() {
         <Link href={STUDIO_HREF} className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">
           Studio
         </Link>
-        <Link href="/app/workspace/tools" className="nav-glow rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900">
+        <Link href="/app/workspace/tools" className="nav-glow hidden rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900 sm:inline-block">
           Premium
         </Link>
       </SignedIn>
@@ -39,11 +39,11 @@ function SignedOutAuthButtons({ nextTarget }: { nextTarget: string }) {
   return (
     <SignedOut>
       {/* Visitors see the plans before they sign up. */}
-      <Link href="/pricing" className="text-sm text-slate-600 hover:text-teal-900">
+      <Link href="/pricing" className="hidden text-sm text-slate-600 hover:text-teal-900 sm:inline">
         Pricing
       </Link>
       <SignInButton mode="modal" forceRedirectUrl={nextTarget} signUpForceRedirectUrl={nextTarget}>
-        <button className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">Sign in</button>
+        <button className="nav-glow whitespace-nowrap rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">Sign in</button>
       </SignInButton>
       <SignUpButton mode="modal" forceRedirectUrl={nextTarget} signInForceRedirectUrl={nextTarget}>
         <button className="nav-glow whitespace-nowrap rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900"><span className="sm:hidden">Sign up</span><span className="hidden sm:inline">Create account</span></button>
