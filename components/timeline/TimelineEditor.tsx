@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { toast } from "sonner";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
+import { deleteProject, lastProjectId, listProjects, loadProject, requestPersistence, saveAudio, saveProject, storageAvailable, type ProjectSummary } from "@/lib/timeline/storage";
 import {
   addClip,
   barLength,
@@ -73,6 +74,32 @@ export default function TimelineEditor() {
   const projectRef = useRef(project);
   projectRef.current = project;
   const takeCount = useRef(0);
+  const projectIdRef = useRef<string | null>(null);
+  const nameRef = useRef("Untitled project");
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [projectName, setProjectName] = useState("Untitled project");
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "error" | "off">("saved");
+  const [ready, setReady] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projectList, setProjectList] = useState<ProjectSummary[]>([]);
+  const projectBarRef = useRef<HTMLDivElement>(null);
+
+  // The projects menu closes on Escape or a click outside it.
+  useEffect(() => {
+    if (!projectsOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!projectBarRef.current?.contains(event.target as Node)) setProjectsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setProjectsOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [projectsOpen]);
 
   useEffect(() => {
     const saved = Number(window.localStorage.getItem(LATENCY_KEY));
@@ -134,10 +161,180 @@ export default function TimelineEditor() {
       engine.buffers.set(id, buffer);
       peaksRef.current.set(id, computePeaks(buffer));
       setPeaksVersion((value) => value + 1);
+      // Audio is saved once, straight away; the timeline that uses it is saved after each edit.
+      const projectId = projectIdRef.current;
+      if (projectId && storageAvailable()) {
+        void saveAudio(id, projectId, buffer).catch(() => {
+          setSaveState("error");
+          toast.error("This audio couldn't be saved in your browser (storage may be full). Export a WAV to keep it.");
+        });
+      }
       return id;
     },
     [engine],
   );
+
+  /* ---------- Projects and autosave ---------- */
+
+  const flushSave = useCallback(async () => {
+    const projectId = projectIdRef.current;
+    if (!projectId || !storageAvailable()) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    setSaveState("saving");
+    try {
+      await saveProject({ id: projectId, name: nameRef.current.trim() || "Untitled project", updatedAt: Date.now(), project: projectRef.current, takeCount: takeCount.current });
+      setSaveState("saved");
+    } catch {
+      setSaveState("error");
+    }
+  }, []);
+
+  const startFresh = useCallback(
+    async (name = "Untitled project") => {
+      engine.stop();
+      setPlaying(false);
+      engine.buffers.clear();
+      peaksRef.current.clear();
+      const id = newId("proj");
+      projectIdRef.current = id;
+      takeCount.current = 0;
+      nameRef.current = name;
+      setProjectName(name);
+      const fresh = createProject();
+      projectRef.current = fresh;
+      setHistory(historyOf(fresh));
+      setSelectedId(null);
+      engine.seek(fresh, 0);
+      await flushSave();
+    },
+    [engine, flushSave],
+  );
+
+  const openProject = useCallback(
+    async (id: string) => {
+      if (id === projectIdRef.current) return;
+      await flushSave();
+      setBusy("Opening project…");
+      try {
+        const loaded = await loadProject(id);
+        if (!loaded) {
+          toast.error("That project couldn't be found.");
+          return;
+        }
+        engine.stop();
+        setPlaying(false);
+        engine.buffers.clear();
+        peaksRef.current.clear();
+        loaded.buffers.forEach((buffer, bufferId) => {
+          engine.buffers.set(bufferId, buffer);
+          peaksRef.current.set(bufferId, computePeaks(buffer));
+        });
+        projectIdRef.current = loaded.record.id;
+        takeCount.current = loaded.record.takeCount || 0;
+        nameRef.current = loaded.record.name;
+        setProjectName(loaded.record.name);
+        projectRef.current = loaded.record.project;
+        setHistory(historyOf(loaded.record.project));
+        setSelectedId(null);
+        setPeaksVersion((value) => value + 1);
+        engine.seek(loaded.record.project, 0);
+        setSaveState("saved");
+        const missing = loaded.record.project.clips.filter((clip) => !loaded.buffers.has(clip.bufferId)).length;
+        if (missing) toast.error(`${missing} clip${missing === 1 ? "" : "s"} lost ${missing === 1 ? "its" : "their"} audio (the browser may have cleared storage).`);
+      } catch {
+        toast.error("That project couldn't be opened.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [engine, flushSave],
+  );
+
+  const removeProject = useCallback(
+    async (id: string, name: string) => {
+      if (!window.confirm(`Delete "${name}" and its audio from this browser? This can't be undone.`)) return;
+      try {
+        await deleteProject(id);
+        const rest = (await listProjects()).filter((item) => item.id !== id);
+        setProjectList(rest);
+        if (id === projectIdRef.current) {
+          projectIdRef.current = null;
+          if (rest[0]) await openProject(rest[0].id);
+          else await startFresh();
+        }
+      } catch {
+        toast.error("That project couldn't be deleted.");
+      }
+    },
+    [openProject, startFresh],
+  );
+
+  const refreshProjects = useCallback(async () => {
+    if (!storageAvailable()) return;
+    try {
+      setProjectList(await listProjects());
+    } catch {
+      setProjectList([]);
+    }
+  }, []);
+
+  // Open the last project on arrival, or start a new one.
+  useEffect(() => {
+    if (!storageAvailable()) {
+      setSaveState("off");
+      setReady(true);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const last = lastProjectId();
+        if (last) {
+          await openProject(last);
+          if (!cancelled && projectIdRef.current === last) return;
+        }
+        const existing = await listProjects();
+        if (cancelled) return;
+        if (existing[0]) await openProject(existing[0].id);
+        else await startFresh();
+      } catch {
+        setSaveState("off");
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    void requestPersistence();
+    return () => {
+      cancelled = true;
+    };
+    // Runs once on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Save shortly after each change, and right away when the page is hidden or closed.
+  useEffect(() => {
+    if (!ready || !projectIdRef.current || saveState === "off") return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    setSaveState("saving");
+    saveTimer.current = setTimeout(() => void flushSave(), 700);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.present, projectName, ready]);
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden" && saveTimer.current) void flushSave();
+    };
+    const onLeave = () => {
+      if (saveTimer.current) void flushSave();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+    };
+  }, [flushSave]);
 
   /* ---------- Transport ---------- */
 
@@ -419,6 +616,67 @@ export default function TimelineEditor() {
 
   return (
     <div className="overflow-hidden rounded-[1.75rem] border border-white/10 bg-[#06140b] text-slate-100 shadow-[0_30px_80px_rgba(3,19,10,0.35)]">
+      {/* Project: name, save state and the projects menu */}
+      <div ref={projectBarRef} className="relative flex flex-wrap items-center gap-2 border-b border-white/10 bg-black/20 px-3 py-2 sm:px-4">
+        <input
+          value={projectName}
+          onChange={(event) => {
+            nameRef.current = event.target.value;
+            setProjectName(event.target.value);
+          }}
+          aria-label="Project name"
+          className="min-w-0 max-w-xs flex-1 rounded-lg bg-transparent px-2 py-1 font-display text-lg font-semibold text-white outline-none hover:bg-white/5 focus:bg-black/40"
+        />
+        <span className={`text-xs ${saveState === "error" ? "text-red-400" : "text-slate-400"}`} role="status" aria-live="polite">
+          {!ready ? "Loading your project…" : saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved in this browser" : saveState === "error" ? "Not saved: browser storage is full or blocked. Export a WAV to keep your work." : "Autosave is off in this browser"}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={projectsOpen}
+            onClick={() => {
+              setProjectsOpen((open) => !open);
+              void refreshProjects();
+            }}
+            className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10"
+          >
+            Projects
+          </button>
+          <button type="button" onClick={() => void startFresh().then(refreshProjects)} disabled={saveState === "off"} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-40">
+            New project
+          </button>
+        </div>
+        {projectsOpen ? (
+          <div className="absolute right-3 top-full z-40 mt-1 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-[#0a1f12] p-2 shadow-2xl">
+            <p className="px-2 pb-1 pt-1 text-[11px] uppercase tracking-[0.14em] text-slate-400">Saved in this browser</p>
+            {projectList.length === 0 ? <p className="px-2 py-3 text-sm text-slate-400">No saved projects yet.</p> : null}
+            <ul className="max-h-72 overflow-y-auto">
+              {projectList.map((item) => (
+                <li key={item.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProjectsOpen(false);
+                      void openProject(item.id);
+                    }}
+                    className={`min-w-0 flex-1 rounded-xl px-2 py-2 text-left hover:bg-white/5 ${item.id === projectIdRef.current ? "bg-teal-300/10" : ""}`}
+                  >
+                    <span className="block truncate text-sm font-medium text-white">{item.name}</span>
+                    <span className="block text-xs text-slate-400">
+                      {item.clipCount} clip{item.clipCount === 1 ? "" : "s"} · {new Date(item.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                      {item.id === projectIdRef.current ? " · open" : ""}
+                    </span>
+                  </button>
+                  <button type="button" aria-label={`Delete ${item.name}`} title="Delete" onClick={() => void removeProject(item.id, item.name)} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-red-400">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" /></svg>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+
       {/* Transport and tools */}
       <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-3 py-3 sm:px-4">
         <div className="flex items-center gap-1.5">

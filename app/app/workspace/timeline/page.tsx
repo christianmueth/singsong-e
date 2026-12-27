@@ -23,7 +23,7 @@ export default function TimelinePage() {
       </header>
       <TimelineEditor />
       <p className="text-xs leading-5 text-slate-500">
-        This beta keeps your work only while the page is open: export a WAV before leaving. Recording uses your browser&apos;s microphone; use headphones so the speakers don&apos;t bleed into the take.
+        Projects save automatically in this browser, audio included, and reopen when you come back. They aren&apos;t synced to other devices yet, so export a WAV to keep a copy. Recording uses your browser&apos;s microphone; use headphones so the speakers don&apos;t bleed into the take.
       </p>
     </AiSurface>
   );
