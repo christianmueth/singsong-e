@@ -1,0 +1,140 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { SongPlan } from "@/lib/timeline/generate";
+
+export type SketchStep = "plan" | "drums" | "bass" | "chords" | "melody";
+const STEPS: { id: SketchStep; label: string }[] = [
+  { id: "plan", label: "Planning" },
+  { id: "drums", label: "Drums" },
+  { id: "bass", label: "Bass" },
+  { id: "chords", label: "Chords" },
+  { id: "melody", label: "Melody" },
+];
+
+const EXAMPLES = ["Rainy late-night lo-fi", "Upbeat synth-pop", "Acoustic campfire folk", "Dark trap beat", "Hopeful cinematic strings", "Funky disco groove"];
+
+type Props = {
+  /** Writes the sketch, reporting each step; resolves with the plan and any parts that failed. */
+  onStart: (prompt: string, onStep: (step: SketchStep) => void) => Promise<{ plan: SongPlan; skipped: string[] }>;
+  onPlay: () => void;
+  onClose: () => void;
+};
+
+/** "Start a song": one sentence in, an editable 8-bar sketch with drums, bass, chords and melody out. */
+export default function SongPanel({ onStart, onPlay, onClose }: Props) {
+  const [prompt, setPrompt] = useState("");
+  const [step, setStep] = useState<SketchStep | null>(null);
+  const [result, setResult] = useState<{ plan: SongPlan; skipped: string[] } | null>(null);
+  const [error, setError] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    sectionRef.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const start = async (text: string) => {
+    if (!text.trim()) {
+      setError("Describe the song in a few words first.");
+      inputRef.current?.focus();
+      return;
+    }
+    setError("");
+    setResult(null);
+    setStep("plan");
+    try {
+      setResult(await onStart(text.trim(), setStep));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The sketch couldn't be written.");
+    } finally {
+      setStep(null);
+    }
+  };
+
+  const stepIndex = step ? STEPS.findIndex((item) => item.id === step) : -1;
+  return (
+    <section ref={sectionRef} className="border-t border-white/10 bg-teal-300/[0.06] px-3 py-3 sm:px-4" aria-label="Start a song">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-display text-base font-semibold text-white">Start a song</h2>
+        <span className="text-xs text-slate-400">Describe a song and the AI writes an 8-bar sketch: drums, bass, chords and melody, all editable.</span>
+        <button type="button" onClick={onClose} className="ml-auto rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm text-white hover:bg-white/10">
+          Close
+        </button>
+      </div>
+      <form
+        className="mt-2 flex flex-col gap-2 sm:flex-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void start(prompt);
+        }}
+      >
+        <label className="sr-only" htmlFor="song-prompt">
+          Describe the song
+        </label>
+        <input
+          id="song-prompt"
+          ref={inputRef}
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          maxLength={300}
+          placeholder="For example: rainy late-night lo-fi"
+          className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+        />
+        <button type="submit" disabled={step !== null} className="rounded-full bg-teal-300 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
+          {step ? "Writing…" : result ? "Try another sketch" : "Write the sketch"}
+        </button>
+      </form>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {EXAMPLES.map((example) => (
+          <button
+            key={example}
+            type="button"
+            disabled={step !== null}
+            onClick={() => {
+              setPrompt(example);
+              void start(example);
+            }}
+            className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 hover:bg-white/10 disabled:opacity-40"
+          >
+            {example}
+          </button>
+        ))}
+      </div>
+
+      {step ? (
+        <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Progress">
+          {STEPS.map((item, index) => (
+            <li key={item.id} aria-current={index === stepIndex ? "step" : undefined} className={index < stepIndex ? "text-teal-200" : index === stepIndex ? "font-semibold text-white" : "text-slate-500"}>
+              {index < stepIndex ? "✓ " : index === stepIndex ? "… " : ""}
+              {item.label}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+
+      {result ? (
+        <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-slate-200" role="status">
+          <p>
+            <span className="font-semibold text-white">{result.plan.title}</span> · {result.plan.tempo} BPM · {result.plan.key}
+            {result.plan.chords.length ? ` · ${result.plan.chords.join(" ")}` : ""}
+          </p>
+          {result.plan.feel ? <p className="mt-1 text-slate-400">{result.plan.feel}</p> : null}
+          {result.skipped.length ? <p className="mt-1 text-amber-200">The {result.skipped.join(" and ")} part couldn&apos;t be written. Use Generate a part to add it.</p> : null}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={onPlay} className="rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200">
+              ▶ Play it
+            </button>
+            <span className="text-xs text-slate-400">Double-click a part to edit its notes. Undo removes the whole sketch.</span>
+          </div>
+        </div>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="mt-2 text-sm text-red-300">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}

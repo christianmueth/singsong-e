@@ -4,9 +4,12 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { toast } from "sonner";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
-import GeneratePanel, { type GenerateForm } from "@/components/timeline/GeneratePanel";
+import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
+import SongPanel, { type SketchStep } from "@/components/timeline/SongPanel";
 import PianoRoll from "@/components/timeline/PianoRoll";
-import type { ContextPart } from "@/lib/timeline/generate";
+import { AUTO, SKETCH_BARS, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
+import { isDrumKit } from "@/lib/timeline/instruments";
+import { applySwing, nextStep, roleFromName, roleOf, type Role } from "@/lib/timeline/theory";
 import { chromaBySegment, estimateChords, estimateKey, parseChords } from "@/lib/timeline/harmony";
 import { createMidiClip, freeTrackAt, instrumentLabel } from "@/lib/timeline/midi";
 import { cancelSplit, freeTracksFor, MAX_SPLIT_SECONDS, MODEL_MB, modelCached, placeStems, splitClipAudio, STEMS, type SplitStatus } from "@/lib/timeline/stems";
@@ -76,6 +79,9 @@ export default function TimelineEditor() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [generateForm, setGenerateForm] = useState<GenerateForm | null>(null);
   const [lastGeneratedId, setLastGeneratedId] = useState<string | null>(null);
+  const [songOpen, setSongOpen] = useState(false);
+  // The clips of the last song sketch, so "Try another sketch" can replace them.
+  const sketchRef = useRef<{ clipIds: string[]; startBar: number } | null>(null);
   const noteDragRef = useRef(false);
 
   const peaksRef = useRef(new Map<string, Float32Array>());
@@ -229,6 +235,7 @@ export default function TimelineEditor() {
       setSelectedId(null);
       setEditingId(null);
       setLastGeneratedId(null);
+      sketchRef.current = null;
       engine.seek(fresh, 0);
       await flushSave();
     },
@@ -266,6 +273,7 @@ export default function TimelineEditor() {
         setSaveState("saved");
         setEditingId(null);
         setLastGeneratedId(null);
+      sketchRef.current = null;
         const missing = loaded.record.project.clips.filter((clip) => !clip.midi && !loaded.buffers.has(clip.bufferId)).length;
         if (missing) toast.error(`${missing} clip${missing === 1 ? "" : "s"} lost ${missing === 1 ? "its" : "their"} audio (the browser may have cleared storage).`);
       } catch {
@@ -544,13 +552,45 @@ export default function TimelineEditor() {
 
   /* ---------- Generate a part ---------- */
 
+  /** Notes of the other MIDI parts in a span, in beats from its start, so new parts fit around them. */
+  const contextFor = useCallback((current: Project, start: number, bars: number, excludeIds: string[] = []) => {
+    const beat = beatLength(current);
+    const end = start + bars * barLength(current);
+    const context: ContextPart[] = [];
+    for (const clip of current.clips) {
+      if (!clip.midi || excludeIds.includes(clip.id) || clip.start >= end || clipEnd(clip) <= start) continue;
+      const notes = clip.midi.notes
+        .filter((note) => note.start * beat >= clip.offset - 1e-6 && note.start * beat < clip.offset + clip.duration)
+        .map((note) => ({ ...note, start: (clip.start + note.start * beat - clip.offset - start) / beat }))
+        .filter((note) => note.start >= -1e-6 && note.start < bars * current.beatsPerBar)
+        .map((note) => ({ ...note, start: Math.max(0, +note.start.toFixed(4)) }));
+      if (notes.length) context.push({ instrument: clip.midi.instrument, name: clip.name, notes });
+    }
+    return context;
+  }, []);
+
+  /** What the song already has (drums, bass, chords, melody), from MIDI instruments and audio track names. */
+  const suggestion = (() => {
+    const present = new Set<Role>();
+    for (const clip of project.clips) {
+      if (clip.midi) present.add(roleOf(clip.midi.instrument));
+      else {
+        const track = project.tracks.find((item) => item.id === clip.trackId);
+        const role = roleFromName(track?.name ?? "") ?? roleFromName(clip.name);
+        if (role) present.add(role);
+      }
+    }
+    return present.size ? nextStep(present) : null;
+  })();
+
   const openGenerate = useCallback(() => {
     const current = projectRef.current;
     const bar = barLength(current);
     const fromLoop = current.loop.enabled && current.loop.end - current.loop.start >= bar * 0.5;
     const startBar = Math.floor((fromLoop ? current.loop.start : engine.position()) / bar + 1e-6) + 1;
     const bars = fromLoop ? Math.min(16, Math.max(1, Math.round((current.loop.end - current.loop.start) / bar))) : 4;
-    setGenerateForm((form) => ({ prompt: form?.prompt ?? "", instrument: form?.instrument ?? "bass", key: form?.key ?? "", chords: form?.chords ?? "", startBar, bars }));
+    setSongOpen(false);
+    setGenerateForm((form) => ({ prompt: form?.prompt ?? "", instrument: form?.instrument ?? AUTO, key: form?.key ?? "", chords: form?.chords ?? "", startBar, bars }));
   }, [engine]);
 
   const detectHarmony = useCallback(
@@ -570,68 +610,224 @@ export default function TimelineEditor() {
     [engine, wake],
   );
 
+  /** Sends a request to the AI route and reads the answer, with plain-language errors. */
+  const askAI = useCallback(async <T,>(body: Record<string, unknown>): Promise<T> => {
+    const response = await fetch("/api/workspace/part-generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let data: { ok?: boolean; error?: string } & T;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(response.redirected ? "Your session has ended. Sign in again to use the AI." : "The server sent an unexpected answer. Try again.");
+    }
+    if (!response.ok || !data.ok) throw new Error(data.error || "The AI couldn't do that. Try again.");
+    return data;
+  }, []);
+
   const generatePart = useCallback(
-    async (form: GenerateForm, replace: boolean) => {
+    async (form: GenerateForm): Promise<{ versions: PartVersion[]; harmony: Harmony }> => {
       const current = projectRef.current;
       const bar = barLength(current);
-      const beat = beatLength(current);
       const start = (form.startBar - 1) * bar;
       const duration = form.bars * bar;
-      const end = start + duration;
-      const replaceClip = replace ? current.clips.find((clip) => clip.id === lastGeneratedId && clip.midi) : undefined;
-      // Other MIDI parts in those bars, so the new part can fit around them.
-      const context: ContextPart[] = [];
-      for (const clip of current.clips) {
-        if (!clip.midi || clip.id === replaceClip?.id || clip.start >= end || clipEnd(clip) <= start) continue;
-        const notes = clip.midi.notes
-          .filter((note) => note.start * beat >= clip.offset - 1e-6 && note.start * beat < clip.offset + clip.duration)
-          .map((note) => ({ ...note, start: (clip.start + note.start * beat - clip.offset - start) / beat }))
-          .filter((note) => note.start >= -1e-6 && note.start < form.bars * current.beatsPerBar)
-          .map((note) => ({ ...note, start: Math.max(0, +note.start.toFixed(4)) }));
-        if (notes.length) context.push({ instrument: clip.midi.instrument, name: clip.name, notes });
+      // Use the key and chords typed in; otherwise listen to the song for them.
+      let harmony: Harmony = { key: form.key.trim(), chords: parseChords(form.chords), source: "typed" };
+      if (!harmony.key && !harmony.chords.length) {
+        harmony = { key: "", chords: [], source: "none" };
+        if (current.clips.some((clip) => !(clip.midi && isDrumKit(clip.midi.instrument)) && clip.start < start + duration && clipEnd(clip) > start)) {
+          try {
+            const heard = await detectHarmony(form.startBar, form.bars);
+            harmony = { key: heard.key, chords: heard.chords, source: "heard" };
+          } catch {
+            // Nothing tonal to hear: the AI chooses.
+          }
+        }
       }
-      const response = await fetch("/api/workspace/part-generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: form.prompt, instrument: form.instrument, tempo: current.tempo, beatsPerBar: current.beatsPerBar, bars: form.bars, key: form.key, chords: parseChords(form.chords), context }),
+      // Check for room before spending an AI request.
+      if (!freeTrackAt(current, start, duration)) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars under More options.`);
+      const data = await askAI<{ versions: { instrument: InstrumentId; notes: MidiData["notes"]; summary: string }[] }>({
+        prompt: form.prompt,
+        instrument: form.instrument,
+        tempo: current.tempo,
+        beatsPerBar: current.beatsPerBar,
+        bars: form.bars,
+        key: harmony.key,
+        chords: harmony.chords,
+        context: contextFor(current, start, form.bars),
+        versions: 3,
       });
-      let data: { ok?: boolean; error?: string; notes?: MidiData["notes"]; summary?: string };
-      try {
-        data = await response.json();
-      } catch {
-        throw new Error(response.redirected ? "Your session has ended. Sign in again to generate parts." : "The server sent an unexpected answer. Try again.");
-      }
-      if (!response.ok || !data.ok || !data.notes) throw new Error(data.error || "The part couldn't be generated.");
-      const midi: MidiData = { instrument: form.instrument, notes: data.notes };
-      const label = `${instrumentLabel(form.instrument)} (AI)`;
-      if (replaceClip && projectRef.current.clips.some((clip) => clip.id === replaceClip.id)) {
-        setHistory((value) => commit(value, setClipMidi(value.present, replaceClip.id, midi, label)));
-        setSelectedId(replaceClip.id);
-        setEditingId(replaceClip.id);
-        return data.summary ?? "";
-      }
+      const versions: PartVersion[] = data.versions.map((version, index) => ({ ...version, label: `Version ${index + 1}` }));
+      const first = versions[0];
       const latest = projectRef.current;
       // Prefer a track that already plays this instrument, then an empty track, then any free one.
-      const sameInstrument = latest.tracks.find((track) => latest.clips.some((item) => item.trackId === track.id && item.midi?.instrument === form.instrument) && freeTrackAt(latest, start, duration, track.id) === track.id);
+      const sameInstrument = latest.tracks.find((track) => latest.clips.some((item) => item.trackId === track.id && item.midi?.instrument === first.instrument) && freeTrackAt(latest, start, duration, track.id) === track.id);
       const emptyTrack = latest.tracks.find((track) => !latest.clips.some((item) => item.trackId === track.id));
       const trackId = freeTrackAt(latest, start, duration, sameInstrument?.id ?? emptyTrack?.id);
-      if (!trackId) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars.`);
-      const clip = { ...createMidiClip(trackId, start, duration, form.instrument), name: label, midi };
+      if (!trackId) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars under More options.`);
+      const clip = { ...createMidiClip(trackId, start, duration, first.instrument), name: `${instrumentLabel(first.instrument)} (AI)`, midi: { instrument: first.instrument, notes: first.notes } };
       apply((value) => {
         let next = addClip(value, clip);
         const track = value.tracks.find((item) => item.id === trackId);
         // An empty track still called "Track N" takes the instrument's name.
-        if (track && /^Track \d+$/.test(track.name) && !value.clips.some((item) => item.trackId === trackId)) next = updateTrack(next, trackId, { name: instrumentLabel(form.instrument) });
+        if (track && /^Track \d+$/.test(track.name) && !value.clips.some((item) => item.trackId === trackId)) next = updateTrack(next, trackId, { name: instrumentLabel(first.instrument) });
         return next;
       });
       setLastGeneratedId(clip.id);
       setSelectedId(clip.id);
-      setEditingId(clip.id);
-      return data.summary ?? "";
+      return { versions, harmony };
     },
-    [apply, lastGeneratedId],
+    [apply, askAI, contextFor, detectHarmony],
   );
 
+  /** Swaps the generated clip's notes for another version. */
+  const chooseVersion = useCallback(
+    (version: PartVersion) => {
+      const id = lastGeneratedId;
+      if (!id || !projectRef.current.clips.some((clip) => clip.id === id)) {
+        toast.error("The generated part was deleted. Press Generate to write a new one.");
+        return;
+      }
+      setHistory((value) => commit(value, setClipMidi(value.present, id, { instrument: version.instrument, notes: version.notes }, `${instrumentLabel(version.instrument)} (AI)`)));
+      setSelectedId(id);
+    },
+    [lastGeneratedId],
+  );
+
+  const REVISIONS: Record<Exclude<Change, "swing" | "lastTwo">, { label: string; instruction: string }> = {
+    simpler: { label: "Simpler", instruction: "make it simpler, with fewer notes and more space, keeping the main idea" },
+    busier: { label: "Busier", instruction: "make it busier, with more notes and rhythmic movement, keeping the same feel" },
+    darker: { label: "Darker", instruction: "make it darker: lower register, more minor colour and softer dynamics" },
+  };
+
+  const revisePart = useCallback(
+    async (form: GenerateForm, harmony: Harmony, base: PartVersion, change: Change): Promise<PartVersion> => {
+      // Swing is done here, exactly and instantly; the rest asks the AI.
+      if (change === "swing") {
+        const swung = applySwing(base.notes);
+        if (swung.every((note, index) => note.start === base.notes[index].start)) throw new Error("This part has no off-beat notes to swing. Try Busier first.");
+        return { ...base, notes: swung, label: "Swung", summary: "Off-beats moved later for a swung, triplet feel." };
+      }
+      const current = projectRef.current;
+      const start = (form.startBar - 1) * barLength(current);
+      const fromBeat = Math.max(0, form.bars - 2) * current.beatsPerBar;
+      const instruction =
+        change === "lastTwo"
+          ? `rewrite only the last two bars (from beat ${fromBeat}) with a fresh idea, such as a fill or a variation, and keep every note before beat ${fromBeat} exactly as it is`
+          : REVISIONS[change].instruction;
+      const data = await askAI<{ versions: { instrument: InstrumentId; notes: MidiData["notes"]; summary: string }[] }>({
+        prompt: form.prompt,
+        instrument: base.instrument,
+        tempo: current.tempo,
+        beatsPerBar: current.beatsPerBar,
+        bars: form.bars,
+        key: harmony.key,
+        chords: harmony.chords,
+        context: contextFor(current, start, form.bars, lastGeneratedId ? [lastGeneratedId] : []),
+        revise: { notes: base.notes, instruction },
+      });
+      const answer = data.versions[0];
+      // For a new ending, the first bars stay exactly as they were, whatever the AI sent back.
+      const notes = change === "lastTwo" ? [...base.notes.filter((note) => note.start < fromBeat), ...answer.notes.filter((note) => note.start >= fromBeat)] : answer.notes;
+      return { instrument: base.instrument, notes, summary: answer.summary, label: change === "lastTwo" ? "New ending" : REVISIONS[change].label };
+    },
+    // REVISIONS is constant text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [askAI, contextFor, lastGeneratedId],
+  );
+
+  const playFromBar = useCallback(
+    async (bar: number) => {
+      await wake();
+      if (engine.isRecording) return;
+      engine.play(projectRef.current, Math.max(0, (bar - 1) * barLength(projectRef.current)));
+      setPlaying(true);
+    },
+    [engine, wake],
+  );
+
+  /* ---------- Start a song ---------- */
+
+  const startSong = useCallback(
+    async (prompt: string, onStep: (step: SketchStep) => void) => {
+      if (!readyRef.current) throw new Error("The project is still opening. Try again in a moment.");
+      const before = projectRef.current;
+      // "Try another sketch" replaces the previous one.
+      const previous = sketchRef.current?.clipIds.filter((id) => before.clips.some((clip) => clip.id === id)) ?? [];
+      let base = previous.reduce((value, id) => deleteClip(value, id), before);
+      const others = base.clips.length > 0;
+      const tempoLocked = others;
+      const startBar = previous.length && sketchRef.current ? sketchRef.current.startBar : others ? Math.floor(engine.position() / barLength(base) + 1e-6) + 1 : 1;
+      const emptyTracks = base.tracks.filter((track) => !base.clips.some((clip) => clip.trackId === track.id)).length;
+      if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks}. Start a new project, or clear some tracks.`);
+      const sketchId = `sk-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
+      const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, sketchId });
+      const written: { role: Role; instrument: InstrumentId; notes: MidiData["notes"] }[] = [];
+      const skipped: string[] = [];
+      for (const part of plan.parts) {
+        onStep(part.role);
+        const body = {
+          prompt: `${part.description}${plan.feel ? ` The song: ${plan.feel}` : ""}`,
+          instrument: part.instrument,
+          tempo: plan.tempo,
+          beatsPerBar: base.beatsPerBar,
+          bars: SKETCH_BARS,
+          key: plan.key,
+          chords: plan.chords,
+          context: written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes })),
+          versions: 1,
+          fitKey: true,
+          sketchId,
+        };
+        let notes: MidiData["notes"] | null = null;
+        for (let attempt = 0; attempt < 2 && !notes; attempt += 1) {
+          try {
+            const data = await askAI<{ versions: { notes: MidiData["notes"] }[] }>(body);
+            notes = data.versions[0]?.notes ?? null;
+          } catch (error) {
+            // A rate limit or sign-in problem won't fix itself on a retry.
+            if (error instanceof Error && /session|a lot of AI requests|isn't set up/.test(error.message)) throw error;
+          }
+        }
+        if (notes?.length) written.push({ role: part.role, instrument: part.instrument, notes });
+        else skipped.push(part.role);
+      }
+      if (!written.length) throw new Error("The AI couldn't write any of the parts. Try again in a moment.");
+
+      // Everything goes in as one change, so a single Undo removes the whole sketch.
+      if (projectRef.current !== before) base = previous.reduce((value, id) => deleteClip(value, id), projectRef.current);
+      let next = tempoLocked ? base : setTempo(base, plan.tempo);
+      const bar = barLength(next);
+      const start = (startBar - 1) * bar;
+      const duration = SKETCH_BARS * bar;
+      const clipIds: string[] = [];
+      const ROLE_NAMES: Record<Role, string> = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" };
+      for (const part of written) {
+        const empty = next.tracks.find((track) => !next.clips.some((clip) => clip.trackId === track.id));
+        const trackId = freeTrackAt(next, start, duration, empty?.id);
+        if (!trackId) {
+          skipped.push(part.role);
+          continue;
+        }
+        const wasEmpty = !next.clips.some((clip) => clip.trackId === trackId);
+        const clip = { ...createMidiClip(trackId, start, duration, part.instrument), name: `${instrumentLabel(part.instrument)} (AI)`, midi: { instrument: part.instrument, notes: part.notes } };
+        next = addClip(next, clip);
+        const track = next.tracks.find((item) => item.id === trackId);
+        if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role] });
+        clipIds.push(clip.id);
+      }
+      const final = next;
+      setHistory((value) => commit(value, final));
+      sketchRef.current = { clipIds, startBar };
+      setSelectedId(null);
+      setEditingId(null);
+      if (nameRef.current === "Untitled project") {
+        nameRef.current = plan.title;
+        setProjectName(plan.title);
+      }
+      engine.seek(final, start);
+      return { plan, skipped };
+    },
+    [askAI, engine],
+  );
   const getPosition = useCallback(() => engine.position(), [engine]);
   const audition = useCallback((instrument: InstrumentId, pitch: number, velocity: number) => void engine.previewNote(instrument, pitch, velocity), [engine]);
 
@@ -959,6 +1155,7 @@ export default function TimelineEditor() {
           Split into stems
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => { setGenerateForm(null); setSongOpen(true); }} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Start a song</button>
           <button type="button" onClick={openGenerate} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Generate a part</button>
           <button type="button" onClick={addMidiClip} disabled={recording} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-40">New MIDI clip</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
@@ -1100,12 +1297,17 @@ export default function TimelineEditor() {
         <GeneratePanel
           initial={generateForm}
           key={`${generateForm.startBar}-${generateForm.bars}`}
+          suggestion={suggestion}
           onDetect={detectHarmony}
           onGenerate={generatePart}
-          canReplace={Boolean(lastGeneratedId && project.clips.some((clip) => clip.id === lastGeneratedId))}
+          onChoose={chooseVersion}
+          onRevise={revisePart}
+          onPlay={(bar) => void playFromBar(bar)}
           onClose={() => setGenerateForm(null)}
         />
       ) : null}
+
+      {songOpen ? <SongPanel onStart={startSong} onPlay={() => void playFromBar(sketchRef.current?.startBar ?? 1)} onClose={() => setSongOpen(false)} /> : null}
 
       {editingClip ? (
         <PianoRoll

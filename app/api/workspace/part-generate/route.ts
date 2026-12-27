@@ -1,19 +1,44 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { callLLMResult } from "@/lib/aiClient";
-import { buildPartMessages, parseModelAnswer, parsePartRequest, PART_SCHEMA } from "@/lib/timeline/generate";
+import {
+  buildPartMessages,
+  buildPlanMessages,
+  parseModelAnswer,
+  parsePartRequest,
+  parsePlan,
+  parsePlanRequest,
+  partSchema,
+  PLAN_SCHEMA,
+  type PartRequest,
+  type PartResult,
+} from "@/lib/timeline/generate";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY);
 
 // A light per-user limit (per server instance) so one account can't run up the OpenAI bill.
+// One action is one click: a part with its three versions, or a whole song sketch (a plan plus
+// up to six part requests that share a sketch id).
 const WINDOW_MS = 10 * 60 * 1000;
 const LIMIT = 20;
+const SKETCH_CALLS = 6;
 const recent = new Map<string, number[]>();
-function allow(userId: string) {
+const sketches = new Map<string, { at: number; calls: number }>();
+function allow(userId: string, sketchId?: string) {
   const now = Date.now();
+  for (const [id, sketch] of sketches) if (now - sketch.at > WINDOW_MS) sketches.delete(id);
+  if (sketchId) {
+    const sketch = sketches.get(`${userId}:${sketchId}`);
+    if (sketch) {
+      if (sketch.calls >= SKETCH_CALLS) return false;
+      sketch.calls += 1;
+      return true;
+    }
+  }
   const times = (recent.get(userId) ?? []).filter((time) => now - time < WINDOW_MS);
   if (times.length >= LIMIT) {
     recent.set(userId, times);
@@ -21,10 +46,31 @@ function allow(userId: string) {
   }
   times.push(now);
   recent.set(userId, times);
+  if (sketchId) sketches.set(`${userId}:${sketchId}`, { at: now, calls: 1 });
   return true;
 }
 
-/** Writes a MIDI part (notes, not audio) that follows the song's tempo, key, chords and other parts. */
+type Messages = ReturnType<typeof buildPartMessages>;
+
+/** Calls the model with a strict schema; some models or providers reject that, so retry once in plain JSON mode. */
+async function ask(messages: Messages, schema: unknown, temperature: number) {
+  let result = await callLLMResult(messages, 6000, temperature, { guidedJson: schema, timeoutMs: 55_000 });
+  if (!result.ok && result.reason === "HTTP_ERROR" && result.httpStatus === 400) {
+    result = await callLLMResult(messages, 6000, 1, { responseFormat: { type: "json_object" }, timeoutMs: 55_000 });
+  }
+  return result;
+}
+
+function failure(reason: string) {
+  if (reason === "NOT_CONFIGURED") return NextResponse.json({ ok: false, error: "The AI isn't set up on the server yet." }, { status: 503 });
+  if (reason === "TIMEOUT") return NextResponse.json({ ok: false, error: "The AI took too long. Try a shorter part." }, { status: 504 });
+  return NextResponse.json({ ok: false, error: "The AI couldn't be reached. Try again in a moment." }, { status: 502 });
+}
+
+/**
+ * Writes MIDI parts (notes, not audio) that follow the song's tempo, key, chords and other parts.
+ * `mode: "plan"` instead plans a short song (tempo, key, chords and four parts) for "Start a song".
+ */
 export async function POST(req: Request) {
   let userId = "local";
   if (hasClerkEnv) {
@@ -32,30 +78,37 @@ export async function POST(req: Request) {
     if (!session.userId) return NextResponse.json({ ok: false, error: "Sign in to generate parts." }, { status: 401 });
     userId = session.userId;
   }
-  if (!allow(userId)) {
-    return NextResponse.json({ ok: false, error: "That's a lot of parts in a short time. Wait a few minutes and try again." }, { status: 429 });
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const sketchId = typeof body?.sketchId === "string" && /^[\w-]{8,64}$/.test(body.sketchId) ? body.sketchId : undefined;
+  if (!allow(userId, sketchId)) {
+    return NextResponse.json({ ok: false, error: "That's a lot of AI requests in a short time. Wait a few minutes and try again." }, { status: 429 });
   }
 
-  const body = await req.json().catch(() => null);
+  if (body?.mode === "plan") {
+    const parsed = parsePlanRequest(body);
+    if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
+    const result = await ask(buildPlanMessages(parsed.request), PLAN_SCHEMA, 0.9);
+    if (!result.ok) return failure(result.reason);
+    const plan = parsePlan(result.content, parsed.request);
+    if (!plan) return NextResponse.json({ ok: false, error: "The AI's plan couldn't be read. Try again." }, { status: 502 });
+    return NextResponse.json({ ok: true, plan });
+  }
+
   const parsed = parsePartRequest(body);
   if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
-  const request = parsed.request;
-  const messages = buildPartMessages(request);
-
-  let result = await callLLMResult(messages, 6000, 0.8, { guidedJson: PART_SCHEMA, timeoutMs: 60_000 });
-  // Some models or providers reject strict schemas or a custom temperature: retry once with plain JSON mode.
-  if (!result.ok && result.reason === "HTTP_ERROR" && result.httpStatus === 400) {
-    result = await callLLMResult(messages, 6000, 1, { responseFormat: { type: "json_object" }, timeoutMs: 60_000 });
+  const request: PartRequest = parsed.request;
+  const count = request.versions ?? 1;
+  const results = await Promise.all(Array.from({ length: count }, (_, variant) => ask(buildPartMessages(request, variant), partSchema(request), 0.8 + variant * 0.1)));
+  const versions: PartResult[] = [];
+  for (const result of results) {
+    if (!result.ok) continue;
+    const answer = parseModelAnswer(result.content, request);
+    if (answer && answer.notes.length) versions.push(answer);
   }
-  if (!result.ok) {
-    if (result.reason === "NOT_CONFIGURED") return NextResponse.json({ ok: false, error: "The AI isn't set up on the server yet." }, { status: 503 });
-    if (result.reason === "TIMEOUT") return NextResponse.json({ ok: false, error: "The AI took too long. Try a shorter part." }, { status: 504 });
-    return NextResponse.json({ ok: false, error: "The AI couldn't be reached. Try again in a moment." }, { status: 502 });
-  }
-
-  const answer = parseModelAnswer(result.content, request);
-  if (!answer || answer.notes.length === 0) {
+  if (!versions.length) {
+    const firstFailure = results.find((result) => !result.ok);
+    if (firstFailure && !firstFailure.ok) return failure(firstFailure.reason);
     return NextResponse.json({ ok: false, error: "The AI didn't return any usable notes. Try again, or describe the part differently." }, { status: 502 });
   }
-  return NextResponse.json({ ok: true, notes: answer.notes, summary: answer.summary });
+  return NextResponse.json({ ok: true, versions });
 }
