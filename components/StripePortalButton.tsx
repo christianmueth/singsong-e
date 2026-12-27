@@ -12,7 +12,7 @@ async function safeJson(response: Response) {
   }
 }
 
-export default function StripePortalButton() {
+export default function StripePortalButton({ label = "Manage billing", fullWidth = false }: { label?: string; fullWidth?: boolean }) {
   const [loading, setLoading] = useState(false);
 
   async function handlePortal() {
@@ -36,8 +36,8 @@ export default function StripePortalButton() {
   }
 
   return (
-    <button type="button" onClick={() => void handlePortal()} disabled={loading} className="rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-60">
-      {loading ? "Opening..." : "Manage billing"}
+    <button type="button" onClick={() => void handlePortal()} disabled={loading} className={`rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-60 ${fullWidth ? "w-full" : ""}`}>
+      {loading ? "Opening..." : label}
     </button>
   );
 }
