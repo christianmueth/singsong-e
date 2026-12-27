@@ -5,6 +5,10 @@ import { NextRequest, NextResponse } from "next/server";
 // You can extend this list with other public paths as needed
 const isPublicRoute = createRouteMatcher([
   "/",
+  "/about(.*)",
+  "/pricing(.*)",
+  "/support(.*)",
+  "/billing(.*)",
   "/label-review(.*)",
   "/how-adaptive-guidance-works(.*)",
   "/privacy(.*)",

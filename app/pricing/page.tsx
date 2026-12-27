@@ -17,10 +17,9 @@ const FREE = [
   "The audio editor: trim, fades, gain, speed, mute and solo",
   "Downloads: WAV, lyrics and project brief",
   "Cloud projects when you sign in",
-  "Creative briefs as Markdown or PowerPoint",
 ];
 
-// The same benefits the Premium page in the studio lists.
+// The same benefits the Billing page lists.
 const PREMIUM = [
   "Everything in Free",
   "Unlimited AI-assisted songwriting and production-planning sessions",
@@ -39,7 +38,7 @@ export default function PricingPage() {
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-8">
           <header className="text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Pricing</p>
-            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">Free to start</h1>
+            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">Free to <span className="ai-mark">start</span></h1>
             <p className="mx-auto mt-3 max-w-2xl text-base leading-7 text-slate-600">Use the whole studio for free. Upgrade to Premium when you want more from it.</p>
           </header>
 
@@ -62,12 +61,12 @@ export default function PricingPage() {
                 {PREMIUM.map((item) => <li key={item} className="flex gap-2"><Check />{item}</li>)}
               </ul>
               <div className="mt-6">
-                <a href="/app/workspace/tools" className="inline-block rounded-full bg-teal-600 px-6 py-3 text-sm font-medium text-white hover:bg-teal-700">Get Premium</a>
+                <a href="/billing" className="inline-block rounded-full bg-teal-600 px-6 py-3 text-sm font-medium text-white hover:bg-teal-700">Get Premium</a>
               </div>
             </section>
           </div>
 
-          <p className="text-center text-sm leading-6 text-slate-600">Payments are handled by Stripe. Manage or cancel Premium from the billing portal on the Premium page.</p>
+          <p className="text-center text-sm leading-6 text-slate-600">Payments are handled by Stripe. Manage or cancel Premium from the <a href="/billing" className="font-medium text-teal-800 underline decoration-teal-300 underline-offset-4">Billing page</a>.</p>
 
           <SiteFooter />
         </div>

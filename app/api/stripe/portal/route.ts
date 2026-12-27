@@ -23,7 +23,7 @@ export async function POST() {
     const stripe = getStripe();
     const portal = await stripe.billingPortal.sessions.create({
       customer: user.stripeCustomerId,
-      return_url: `${getStripeAppUrl()}/app/workspace/tools`,
+      return_url: `${getStripeAppUrl()}/billing`,
     });
 
     return NextResponse.json({ ok: true, url: portal.url });

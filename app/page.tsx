@@ -5,7 +5,7 @@ import AiSurface from "@/components/AiSurface";
 import FaqSection, { type FaqItem } from "@/components/FaqSection";
 import HomeClerkAuthControls from "@/components/HomeClerkAuthControls";
 import Reveal from "@/components/Reveal";
-import RobotText from "@/components/RobotText";
+import Equalizer from "@/components/Equalizer";
 import SiteFooter from "@/components/SiteFooter";
 import StudioWorkflow from "@/components/StudioWorkflow";
 import { HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL, STUDIO_HREF } from "@/lib/site";
@@ -43,7 +43,7 @@ const HOME_FAQ: FaqItem[] = [
   },
   {
     question: "What can I download?",
-    answer: "A rendered WAV of your edited audio, the lyrics, and a project brief with the arrangement and production notes. The Briefs page also builds an outline for a release or a collaborator handoff that you can download as Markdown or PowerPoint.",
+    answer: "A rendered WAV of your edited audio, the lyrics, and a project brief with the arrangement and production notes.",
   },
   {
     question: "Do I keep my projects?",
@@ -66,23 +66,27 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
   return (
     <AiSurface>
       <main className="flex min-h-[calc(100vh-64px)] flex-col items-center justify-center gap-8 px-6 py-10">
-        <section className="ai-card ai-ring mx-auto flex w-full max-w-5xl flex-col items-center gap-5 rounded-[2.5rem] border border-teal-100 bg-white px-4 py-8 text-center shadow-[0_24px_80px_rgba(15,118,110,0.10)] sm:p-12">
-          <Image src="/singsong-elogo.png" alt="SingSong-E, a robot singing into a microphone" width={280} height={280} priority className="art-float h-48 w-48 sm:h-64 sm:w-64" />
-          <p className="text-lg sm:text-2xl"><RobotText typed delay={900} text="Hi, I'm SingSong-E" /></p>
-          <div className="space-y-3">
-            <h1 className="ai-title mx-auto w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-6xl">Your AI music studio.</h1>
-            <p className="mx-auto max-w-2xl text-base leading-7 text-slate-700 sm:text-xl">Describe a song. Get a draft you can edit, hear and download.</p>
-            <p className="mx-auto max-w-2xl text-balance text-sm leading-6 text-slate-600 sm:text-base sm:leading-7">SingSong-E writes the lyrics, hook and arrangement from a few words, generates demo audio, and lets you trim, fade and export the track, all on one screen.</p>
+        <section className="stage mx-auto grid w-full max-w-5xl items-center gap-6 overflow-hidden rounded-[2rem] px-6 py-10 text-center text-white shadow-[0_30px_80px_rgba(6,32,31,0.35)] sm:px-12 sm:py-14 md:grid-cols-[1.15fr_0.85fr] md:text-left">
+          <div className="order-2 space-y-5 md:order-1">
+            <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-teal-200">
+              <Equalizer height="h-3" /> AI music studio
+            </p>
+            <h1 className="text-4xl font-semibold leading-[1.08] text-white sm:text-6xl">Turn an idea into a song you can <span className="ai-mark">hear</span>.</h1>
+            <p className="max-w-xl text-base leading-7 text-teal-50/90 sm:text-lg">Describe a song. SingSong-E writes the lyrics, hook and arrangement, makes a demo, and lets you trim, fade and export the track, all on one screen.</p>
+            <div className="flex flex-wrap items-center justify-center gap-3 md:justify-start">
+              <HomeClerkAuthControls nextTarget={nextTarget} tone="dark" />
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <HomeClerkAuthControls nextTarget={nextTarget} />
+          <div className="relative order-1 flex justify-center md:order-2">
+            <span aria-hidden="true" className="absolute inset-x-10 bottom-2 h-10 rounded-full bg-teal-300/20 blur-2xl" />
+            <Image src="/singsong-elogo.png" alt="SingSong-E, a robot singing into a microphone" width={320} height={320} priority className="art-float relative h-48 w-48 drop-shadow-[0_20px_40px_rgba(45,212,191,0.35)] sm:h-72 sm:w-72" />
           </div>
         </section>
 
         <section aria-labelledby="how-it-works" className="w-full">
           <Reveal>
-            <h2 id="how-it-works" className="mb-2 text-center text-2xl font-semibold tracking-tight text-teal-950 sm:text-3xl">How SingSong-E works</h2>
-            <p className="mx-auto mb-6 max-w-2xl text-balance text-center text-sm leading-6 text-slate-600 sm:text-base">Write, Edit, Export: follow one song from an idea to a download.</p>
+            <h2 id="how-it-works" className="mb-2 text-center text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">From idea to track in six steps</h2>
+            <p className="mx-auto mb-6 max-w-2xl text-balance text-center text-sm leading-6 text-slate-600 sm:text-base">Write it, edit it, export it: here is how one song goes from a few words to a WAV.</p>
           </Reveal>
           <Reveal className="w-full">
             <StudioWorkflow />
@@ -91,7 +95,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
 
         <Link href="/about" className="ai-card glow-card group flex items-center gap-3 rounded-full border border-teal-200 bg-white py-2.5 pl-6 pr-2.5 text-base text-teal-950 shadow-sm">
           <span><span className="text-slate-600">Want to know more?</span> <span className="font-semibold">Full deep dive</span></span>
-          <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-600 text-white transition-transform group-hover:translate-x-0.5">
+          <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-full bg-rose-500 text-white transition-transform group-hover:translate-x-0.5">
             <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10h12m-5-5 5 5-5 5" /></svg>
           </span>
         </Link>

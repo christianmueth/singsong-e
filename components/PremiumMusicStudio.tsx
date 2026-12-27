@@ -780,7 +780,7 @@ export default function PremiumMusicStudio({ isPremium }: PremiumMusicStudioProp
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-3xl space-y-3">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Simplified studio</p>
-            <h2 className="text-3xl font-semibold tracking-tight text-slate-950">Generate a song idea, edit the session, and export from one screen.</h2>
+            <h1 className="text-3xl font-semibold tracking-tight text-slate-950">Generate a song idea, edit the session, and export from one screen.</h1>
             <p className="text-sm leading-7 text-slate-600">
               Type the kind of song you want, generate an original draft, edit lyrics and production notes, then trim and download your music from the same premium-style workspace.
             </p>

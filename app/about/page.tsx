@@ -10,7 +10,7 @@ import { STUDIO_HREF } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: { absolute: "About SingSong-E | AI music studio" },
-  description: "What SingSong-E does: AI song drafts, demo audio, an audio editor, downloads and creative briefs, and who builds it.",
+  description: "What SingSong-E does: AI song drafts, demo audio, an audio editor, stems and downloads, and who builds it.",
   alternates: { canonical: "/about" },
 };
 
@@ -33,7 +33,7 @@ const FEATURES: Array<{ title: string; icon: string; children: ReactNode }> = [
   {
     title: "An audio editor",
     icon: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
-    children: "Import a track or use the demo, then trim it, add fades, set the gain and speed, and mute or solo layers.",
+    children: "Import a track or use the demo, then trim it, add fades and set the gain and playback speed.",
   },
   {
     title: "Downloads and cloud projects",
@@ -41,9 +41,9 @@ const FEATURES: Array<{ title: string; icon: string; children: ReactNode }> = [
     children: "Download a rendered WAV, the lyrics and a project brief. Signed in, save projects and open them again later.",
   },
   {
-    title: "Creative briefs",
-    icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6",
-    children: "Generate an outline for a release or a collaborator handoff, edit it yourself, and download it as Markdown or PowerPoint.",
+    title: "Stems and markers",
+    icon: "M4 7h10M4 12h16M4 17h7M17 4v6M14 14v6",
+    children: "Add stem layers and mute, solo or rebalance them, and mark arrangement sections on the track.",
   },
 ];
 
@@ -54,7 +54,7 @@ export default function AboutPage() {
         <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-10">
           <header className="text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">About</p>
-            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">An AI music studio on one screen</h1>
+            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">An AI music studio on <span className="ai-mark">one screen</span></h1>
             <p className="mx-auto mt-3 max-w-2xl text-base leading-7 text-slate-600">
               SingSong-E takes a song from an idea to a download: it drafts the words and structure, gives you a demo to hear, and lets you edit and export the audio, without switching tools.
             </p>
@@ -78,7 +78,7 @@ export default function AboutPage() {
           <section aria-labelledby="how-it-works" className="w-full">
             <Reveal>
               <h2 id="how-it-works" className="mb-2 text-center text-2xl font-semibold tracking-tight text-teal-950 sm:text-3xl">How it works</h2>
-              <p className="mx-auto mb-6 max-w-2xl text-center text-sm leading-6 text-slate-600 sm:text-base">Write, Edit, Export: one song from an idea to a download.</p>
+              <p className="mx-auto mb-6 max-w-2xl text-center text-sm leading-6 text-slate-600 sm:text-base">Six steps, from a few words to a WAV.</p>
             </Reveal>
             <Reveal className="w-full"><StudioWorkflow /></Reveal>
           </section>

@@ -1,73 +1,43 @@
 /**
  * "How SingSong-E works" on the homepage and About page: one song taken from an idea to a download,
- * in three phases, laid out like Mate-E's Do, Plan, Capture walkthrough. Each phase's `icon` is the
- * path of a 24x24 outline icon, the same one the studio's tabs use.
+ * shown as a six-track "tracklist". Each step belongs to a phase: Write, Edit or Export.
  */
-export type WorkflowPhase = { id: string; name: string; purpose: string; icon: string; steps: Array<{ title: string; text: string }> };
+export type WorkflowStep = { phase: "Write" | "Edit" | "Export"; title: string; text: string };
 
-export const WORKFLOW: WorkflowPhase[] = [
-  {
-    id: "write",
-    name: "Write",
-    purpose: "Describe the song",
-    icon: "M12 3v12m0 0a3 3 0 1 1-3-3m3 3V7l6-2v8m0 0a3 3 0 1 1-3-3",
-    steps: [
-      { title: "Describe a song in a few words", text: "Type a genre, mood or scene, such as \u201cmoody synth-pop breakup anthem\u201d. Add references, themes or energy notes if you have them." },
-      { title: "Get a full draft", text: "SingSong-E writes the title, hook, lyrics for each section, the arrangement, key, tempo and sonic palette, ready to change." },
-    ],
-  },
-  {
-    id: "edit",
-    name: "Edit",
-    purpose: "Shape the session",
-    icon: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3Zm9.5-12.5 3 3",
-    steps: [
-      { title: "Edit it like a session file", text: "Rewrite lyrics, adjust the arrangement section by section, and keep sound, mix and artwork notes beside them." },
-      { title: "Hear a demo", text: "Generate demo audio from the draft, from a 12-second teaser to a 56-second cinematic cut, and try variations." },
-    ],
-  },
-  {
-    id: "export",
-    name: "Export",
-    purpose: "Take it with you",
-    icon: "M12 4v11m0 0-4-4m4 4 4-4M5 19h14",
-    steps: [
-      { title: "Trim and polish a track", text: "Import your own audio or use the demo. Trim it, add fades, set the gain and speed, and mute or solo layers." },
-      { title: "Download the result", text: "Save a rendered WAV with the lyrics and a project brief, and keep the project in the cloud to pick up later." },
-    ],
-  },
+export const WORKFLOW: WorkflowStep[] = [
+  { phase: "Write", title: "Describe a song in a few words", text: "Type a genre, mood or scene, such as \u201cmoody synth-pop breakup anthem\u201d. Add references, themes or energy notes if you have them." },
+  { phase: "Write", title: "Get a full draft", text: "SingSong-E writes the title, hook, lyrics for each section, the arrangement, key, tempo and sonic palette, ready to change." },
+  { phase: "Edit", title: "Edit it like a session file", text: "Rewrite lyrics, adjust the arrangement section by section, and keep sound, mix and artwork notes beside them." },
+  { phase: "Edit", title: "Hear a demo", text: "Generate demo audio from the draft, from a 12-second teaser to a 56-second cinematic cut, and try variations." },
+  { phase: "Export", title: "Trim and polish a track", text: "Import your own audio or use the demo. Trim it, add fades, set the gain and speed, and mute or solo layers." },
+  { phase: "Export", title: "Download the result", text: "Save a rendered WAV with the lyrics and a project brief, and keep the project in the cloud to pick up later." },
 ];
 
-export default function StudioWorkflow({ phases = WORKFLOW }: { phases?: WorkflowPhase[] }) {
-  let number = 0;
-  const total = phases.reduce((sum, phase) => sum + phase.steps.length, 0);
+const PHASE_STYLE: Record<WorkflowStep["phase"], string> = {
+  Write: "bg-teal-50 text-teal-800 border-teal-200",
+  Edit: "bg-rose-50 text-rose-700 border-rose-200",
+  Export: "bg-amber-50 text-amber-800 border-amber-200",
+};
+
+export default function StudioWorkflow({ steps = WORKFLOW }: { steps?: WorkflowStep[] }) {
   return (
-    <ol className="mx-auto grid w-full max-w-5xl gap-4 md:grid-cols-3">
-      {phases.map((phase) => (
-        <li key={phase.id} className="ai-card flex flex-col rounded-[2rem] border border-teal-100 bg-white p-5 text-left shadow-[0_24px_80px_rgba(15,118,110,0.08)] sm:p-6">
-          <div className="flex items-center gap-3">
-            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-indigo-500 text-white shadow-md">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d={phase.icon} /></svg>
+    <div className="ai-card mx-auto w-full max-w-5xl rounded-[1.75rem] border border-slate-200 bg-white p-2 text-left shadow-sm sm:p-3">
+      <ol className="grid md:grid-cols-2">
+        {steps.map((step, index) => (
+          <li key={step.title} className="group flex gap-4 rounded-2xl p-4 transition-colors hover:bg-teal-50/60 sm:p-5">
+            <span aria-hidden="true" className="font-display w-9 shrink-0 text-2xl font-semibold leading-7 text-slate-300 transition-colors group-hover:text-rose-400">
+              {String(index + 1).padStart(2, "0")}
             </span>
-            <span>
-              <span className="block text-lg font-semibold leading-tight text-teal-950">{phase.name}</span>
-              <span className="block text-xs text-slate-500">{phase.purpose}</span>
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold leading-snug text-slate-950">{step.title}</h3>
+                <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] ${PHASE_STYLE[step.phase]}`}>{step.phase}</span>
+              </span>
+              <p className="mt-1 text-sm leading-6 text-slate-600">{step.text}</p>
             </span>
-          </div>
-          <ol className="mt-4 space-y-4 border-t border-teal-50 pt-4">
-            {phase.steps.map((step) => {
-              number += 1;
-              return (
-                <li key={step.title}>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Step {number} of {total}</p>
-                  <h3 className="mt-1 text-base font-semibold leading-snug text-teal-950">{step.title}</h3>
-                  <p className="mt-1 text-sm leading-6 text-slate-600">{step.text}</p>
-                </li>
-              );
-            })}
-          </ol>
-        </li>
-      ))}
-    </ol>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }

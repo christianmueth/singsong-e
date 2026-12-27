@@ -30,7 +30,7 @@ export default function SupportPage() {
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-8">
           <header className="text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Support</p>
-            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">How can we help?</h1>
+            <h1 className="ai-title mx-auto mt-2 w-fit pb-1 text-4xl font-semibold tracking-tight sm:text-5xl">How can we <span className="ai-mark">help</span>?</h1>
             <p className="mx-auto mt-3 max-w-2xl text-base leading-7 text-slate-600">
               SingSong-E is a small product built by a real person. Questions, bugs and ideas all go straight to the founder.
             </p>
@@ -55,7 +55,7 @@ export default function SupportPage() {
                 The studio is free to start, with no card needed. Premium is a monthly subscription. See both plans on the <Link href="/pricing">pricing page</Link>.
               </Help>
               <Help title="Change or cancel Premium">
-                Open the <Link href="/app/workspace/tools">Premium page</Link> while signed in and go to the secure Stripe billing portal from there. You can cancel at any time.
+                Open the <Link href="/billing">Billing page</Link> while signed in and go to the secure Stripe billing portal from there. You can cancel at any time.
               </Help>
               <Help title="Demo audio didn't generate">
                 Try again in a minute, or pick a shorter length. If it keeps failing, email us the song idea you used and the time it happened.

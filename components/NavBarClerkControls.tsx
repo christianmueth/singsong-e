@@ -13,8 +13,8 @@ export default function NavBarClerkControls() {
         <Link href={STUDIO_HREF} className="nav-glow rounded-full bg-teal-700 px-3 py-1.5 text-sm text-white">
           Studio
         </Link>
-        <Link href="/app/workspace/tools" className="nav-glow hidden rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900 sm:inline-block">
-          Premium
+        <Link href="/billing" className="nav-glow rounded-full border border-teal-200 bg-white px-3 py-1.5 text-sm text-teal-900">
+          Billing
         </Link>
       </SignedIn>
 

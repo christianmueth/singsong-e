@@ -7,26 +7,31 @@ import { STUDIO_HREF } from "@/lib/site";
 const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 const PRIMARY = "rounded-full bg-teal-600 px-6 py-3 text-sm font-medium text-white hover:bg-teal-700";
 const SECONDARY = "rounded-full border border-teal-200 bg-white px-6 py-3 text-sm font-medium text-teal-900 hover:bg-teal-50";
+// On the dark homepage stage: a mint button and a see-through one.
+const PRIMARY_DARK = "rounded-full border border-teal-200 bg-teal-300 px-6 py-3 text-sm font-semibold text-slate-950 hover:bg-teal-200";
+const SECONDARY_DARK = "rounded-full border border-white/30 bg-white/5 px-6 py-3 text-sm font-medium text-white hover:bg-white/10";
 
-export default function HomeClerkAuthControls({ nextTarget, startLabel = "Start creating for free" }: { nextTarget: string; startLabel?: string }) {
+export default function HomeClerkAuthControls({ nextTarget, startLabel = "Start creating for free", tone = "light" }: { nextTarget: string; startLabel?: string; tone?: "light" | "dark" }) {
+  const PRIMARY_CLASS = tone === "dark" ? PRIMARY_DARK : PRIMARY;
+  const SECONDARY_CLASS = tone === "dark" ? SECONDARY_DARK : SECONDARY;
   if (!hasClerkEnv) {
-    return <Link href={nextTarget} className={PRIMARY}>{startLabel}</Link>;
+    return <Link href={nextTarget} className={PRIMARY_CLASS}>{startLabel}</Link>;
   }
 
   return (
     <>
       <SignedOut>
         <SignUpButton mode="modal" forceRedirectUrl={nextTarget} signInForceRedirectUrl={nextTarget}>
-          <button className={PRIMARY}>{startLabel}</button>
+          <button className={PRIMARY_CLASS}>{startLabel}</button>
         </SignUpButton>
         <SignInButton mode="modal" forceRedirectUrl={nextTarget} signUpForceRedirectUrl={nextTarget}>
-          <button className={SECONDARY}>Sign in</button>
+          <button className={SECONDARY_CLASS}>Sign in</button>
         </SignInButton>
       </SignedOut>
 
       <SignedIn>
         {/* Full page load so the server sees a freshly synced session. */}
-        <a href={STUDIO_HREF} className={PRIMARY}>Open the studio</a>
+        <a href={STUDIO_HREF} className={PRIMARY_CLASS}>Open the studio</a>
       </SignedIn>
     </>
   );

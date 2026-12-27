@@ -32,8 +32,8 @@ export async function POST() {
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       customer: customerId,
-      success_url: `${appUrl}/app/workspace/tools?checkout=success`,
-      cancel_url: `${appUrl}/app/workspace/tools?checkout=cancelled`,
+      success_url: `${appUrl}/billing?checkout=success`,
+      cancel_url: `${appUrl}/billing?checkout=cancelled`,
       line_items: [{ price: premiumPriceId, quantity: 1 }],
       allow_promotion_codes: true,
       metadata: { clerkUserId: userId, priceId: premiumPriceId },
