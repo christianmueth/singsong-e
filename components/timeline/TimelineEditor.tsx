@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { toast } from "sonner";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
+import { cancelSplit, freeTracksFor, MAX_SPLIT_SECONDS, MODEL_MB, modelCached, placeStems, splitClipAudio, STEMS, type SplitStatus } from "@/lib/timeline/stems";
 import { deleteProject, lastProjectId, listProjects, loadProject, requestPersistence, saveAudio, saveProject, storageAvailable, type ProjectSummary } from "@/lib/timeline/storage";
 import {
   addClip,
@@ -62,6 +63,7 @@ export default function TimelineEditor() {
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [peaksVersion, setPeaksVersion] = useState(0);
+  const [split, setSplit] = useState<SplitStatus | null>(null);
 
   const peaksRef = useRef(new Map<string, Float32Array>());
   const dragRef = useRef<Drag | null>(null);
@@ -80,6 +82,9 @@ export default function TimelineEditor() {
   const [projectName, setProjectName] = useState("Untitled project");
   const [saveState, setSaveState] = useState<"saving" | "saved" | "error" | "off">("saved");
   const [ready, setReady] = useState(false);
+  // Edits made before the last project has opened would be replaced by it, so the editor waits.
+  const readyRef = useRef(false);
+  readyRef.current = ready;
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [projectList, setProjectList] = useState<ProjectSummary[]>([]);
   const projectBarRef = useRef<HTMLDivElement>(null);
@@ -420,10 +425,62 @@ export default function TimelineEditor() {
     setSelectedId(null);
   }, [apply, selectedId]);
 
+  // A running stem split stops when the editor closes.
+  useEffect(() => () => cancelSplit(), []);
+
+  const splitToStems = useCallback(async () => {
+    const clip = projectRef.current.clips.find((item) => item.id === selectedId);
+    if (!clip || split) return;
+    const buffer = engine.buffers.get(clip.bufferId);
+    if (!buffer) {
+      toast.error("This clip's audio isn't loaded.");
+      return;
+    }
+    if (clip.duration > MAX_SPLIT_SECONDS) {
+      toast.error("Stem splitting handles up to 10 minutes at a time. Cut the clip shorter first.");
+      return;
+    }
+    if (freeTracksFor(projectRef.current, clip).length < STEMS.length) {
+      toast.error(`Splitting needs ${STEMS.length} free tracks where this clip plays. Clear some tracks or move the clip first.`);
+      return;
+    }
+    if (
+      !(await modelCached()) &&
+      !window.confirm(`Stem splitting uses Demucs, an open-source AI model that runs on your own computer, so your music isn't uploaded. It downloads once (about ${MODEL_MB} MB) and then stays in this browser. Download it now?`)
+    )
+      return;
+    const projectId = projectIdRef.current;
+    setSplit({ phase: "resampling" });
+    try {
+      const stems = await splitClipAudio(buffer, clip, setSplit);
+      if (projectIdRef.current !== projectId) return;
+      if (stems.length === 0) {
+        toast.message("No sound was found in this clip to split.");
+        return;
+      }
+      if (freeTracksFor(projectRef.current, clip).length < stems.length) {
+        toast.error(`The stems need ${stems.length} free tracks where the clip plays, and some were filled while splitting. Clear them and split again.`);
+        return;
+      }
+      const placed = placeStems(
+        projectRef.current,
+        clip,
+        stems.map((stem) => ({ label: stem.label, bufferId: registerBuffer(stem.buffer), duration: stem.buffer.duration })),
+      );
+      if (placed) setHistory((value) => commit(value, placed));
+      toast.success(`Split into ${stems.map((stem) => stem.label.toLowerCase()).join(", ")}. The original track is muted so you hear the stems: unmute it any time, or undo.`);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") toast.message("Stem split cancelled.");
+      else toast.error(`The stems couldn't be made. ${error instanceof Error ? error.message : ""}`.trim());
+    } finally {
+      setSplit(null);
+    }
+  }, [engine, registerBuffer, selectedId, split]);
+
   const placeFiles = useCallback(
     async (files: FileList | File[], trackId?: string, at?: number) => {
       const list = Array.from(files).filter((file) => file.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|aac|flac|webm)$/i.test(file.name));
-      if (list.length === 0) return;
+      if (list.length === 0 || !readyRef.current) return;
       setBusy("Loading audio…");
       try {
         await wake();
@@ -493,6 +550,7 @@ export default function TimelineEditor() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!readyRef.current) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
       const mod = event.ctrlKey || event.metaKey;
@@ -615,7 +673,8 @@ export default function TimelineEditor() {
   const selected = project.clips.find((clip) => clip.id === selectedId) ?? null;
 
   return (
-    <div className="overflow-hidden rounded-[1.75rem] border border-white/10 bg-[#06140b] text-slate-100 shadow-[0_30px_80px_rgba(3,19,10,0.35)]">
+    <div className="relative overflow-hidden rounded-[1.75rem] border border-white/10 bg-[#06140b] text-slate-100 shadow-[0_30px_80px_rgba(3,19,10,0.35)]" aria-busy={!ready}>
+      {!ready ? <div className="absolute inset-0 z-50 cursor-wait bg-[#06140b]/50" aria-hidden="true" /> : null}
       {/* Project: name, save state and the projects menu */}
       <div ref={projectBarRef} className="relative flex flex-wrap items-center gap-2 border-b border-white/10 bg-black/20 px-3 py-2 sm:px-4">
         <input
@@ -625,7 +684,7 @@ export default function TimelineEditor() {
             setProjectName(event.target.value);
           }}
           aria-label="Project name"
-          className="min-w-0 max-w-xs flex-1 rounded-lg bg-transparent px-2 py-1 font-display text-lg font-semibold text-white outline-none hover:bg-white/5 focus:bg-black/40"
+          className="min-w-[10rem] max-w-xs flex-1 rounded-lg bg-transparent px-2 py-1 font-display text-lg font-semibold text-white outline-none hover:bg-white/5 focus:bg-black/40"
         />
         <span className={`text-xs ${saveState === "error" ? "text-red-400" : "text-slate-400"}`} role="status" aria-live="polite">
           {!ready ? "Loading your project…" : saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved in this browser" : saveState === "error" ? "Not saved: browser storage is full or blocked. Export a WAV to keep your work." : "Autosave is off in this browser"}
@@ -723,6 +782,15 @@ export default function TimelineEditor() {
         <ToolButton label="Delete the selected clip (Delete)" onClick={deleteSelected} disabled={!selected}>
           <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </ToolButton>
+        <button
+          type="button"
+          onClick={() => void splitToStems()}
+          disabled={!selected || Boolean(split) || recording}
+          title="Split the selected clip into vocals, drums, bass and other, each on its own track"
+          className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20 disabled:opacity-40"
+        >
+          Split into stems
+        </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
           <button type="button" onClick={() => void loadDemo()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Load demo loops</button>
@@ -740,6 +808,8 @@ export default function TimelineEditor() {
           />
         </div>
       </div>
+
+      {split ? <SplitProgress status={split} onCancel={cancelSplit} /> : null}
 
       {/* Tracks */}
       <div className="flex">
@@ -996,4 +1066,29 @@ function formatPosition(project: Project, seconds: number) {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds - minutes * 60;
   return `${barNumber}.${beatNumber} · ${minutes}:${rest.toFixed(3).padStart(6, "0")}`;
+}
+
+function SplitProgress({ status, onCancel }: { status: SplitStatus; onCancel: () => void }) {
+  const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+  let label = "Preparing the audio…";
+  let fraction: number | null = null;
+  if (status.phase === "download") {
+    label = `Downloading the stem model (first time only): ${mb(status.loaded)} of ${status.total ? mb(status.total) : `about ${MODEL_MB}`} MB`;
+    fraction = status.total ? status.loaded / status.total : null;
+  } else if (status.phase === "loading") label = "Loading the stem model…";
+  else if (status.phase === "preparing") label = "Starting the stem model…";
+  else if (status.phase === "separating") {
+    const where = status.backend === "webgpu" ? " on your graphics card" : status.backend === "wasm" ? " on your processor (this can take a few minutes)" : "";
+    label = status.total ? `Splitting into stems${where}: part ${status.done} of ${status.total}` : `Splitting into stems${where}…`;
+    fraction = status.total ? status.done / status.total : null;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-white/10 bg-teal-300/5 px-3 py-2 text-sm sm:px-4" role="status" aria-live="polite">
+      <span className="text-teal-100">{label}</span>
+      <div className="h-1.5 min-w-[8rem] flex-1 overflow-hidden rounded-full bg-white/10">
+        <div className={`h-full rounded-full bg-teal-300 transition-[width] ${fraction === null ? "w-full animate-pulse opacity-50" : ""}`} style={fraction === null ? undefined : { width: `${Math.max(2, fraction * 100)}%` }} />
+      </div>
+      <button type="button" onClick={onCancel} className="rounded-full border border-white/15 px-3 py-1 text-xs text-white hover:bg-white/10">Cancel</button>
+    </div>
+  );
 }
