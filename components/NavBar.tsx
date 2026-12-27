@@ -16,7 +16,7 @@ export default function NavBar() {
       <nav className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
         <Link href="/" className="flex shrink-0 items-center gap-2 whitespace-nowrap text-lg leading-9 sm:text-xl">
           <Image src="/singsong-elogo.png" alt="" width={36} height={36} className="h-8 w-8 sm:h-9 sm:w-9" priority />
-          <span className="font-display font-semibold text-teal-900">SingSong<span className="text-rose-500">-E</span></span>
+          <span className="font-display font-semibold text-teal-900">SingSong<span className="text-teal-500 saber-text">-E</span></span>
         </Link>
 
         <div className="flex items-center gap-2 sm:gap-3">

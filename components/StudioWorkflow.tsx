@@ -15,7 +15,7 @@ export const WORKFLOW: WorkflowStep[] = [
 
 const PHASE_STYLE: Record<WorkflowStep["phase"], string> = {
   Write: "bg-teal-50 text-teal-800 border-teal-200",
-  Edit: "bg-rose-50 text-rose-700 border-rose-200",
+  Edit: "bg-violet-50 text-violet-700 border-violet-200",
   Export: "bg-amber-50 text-amber-800 border-amber-200",
 };
 
@@ -25,7 +25,7 @@ export default function StudioWorkflow({ steps = WORKFLOW }: { steps?: WorkflowS
       <ol className="grid md:grid-cols-2">
         {steps.map((step, index) => (
           <li key={step.title} className="group flex gap-4 rounded-2xl p-4 transition-colors hover:bg-teal-50/60 sm:p-5">
-            <span aria-hidden="true" className="font-display w-9 shrink-0 text-2xl font-semibold leading-7 text-slate-300 transition-colors group-hover:text-rose-400">
+            <span aria-hidden="true" className="font-display w-9 shrink-0 text-2xl font-semibold leading-7 text-slate-300 transition-colors group-hover:text-teal-500">
               {String(index + 1).padStart(2, "0")}
             </span>
             <span className="min-w-0">

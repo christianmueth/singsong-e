@@ -1253,7 +1253,7 @@ function WaveformEditor({
           {peaks.map((peak, index) => {
             const barHeight = Math.max(4, peak * 92);
             const y = 50 - barHeight / 2;
-            return <rect key={index} x={index + 0.15} y={y} width={0.7} height={barHeight} rx={0.3} fill="#99f6e4" opacity="0.9" />;
+            return <rect key={index} x={index + 0.15} y={y} width={0.7} height={barHeight} rx={0.3} fill="#b0ffbf" opacity="0.9" />;
           })}
         </svg>
         <button type="button" onPointerDown={() => { dragHandleRef.current = "start"; }} className="absolute top-0 bottom-0 z-10 w-4 -translate-x-1/2 rounded-full border border-teal-300 bg-teal-300/80" style={{ left: `${startPercent}%` }} aria-label="Drag start handle" />

@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #eefcfb;
-  --foreground: #103b3d;
+  --background: #f1fdf3;
+  --foreground: #0f3a1a;
 }
 
 @theme inline {
@@ -13,19 +13,38 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Lightsaber green. Tailwind's teal scale is redefined here, so every teal-* class on the site
+   (buttons, eyebrows, borders, the studio) turns green without touching each component.
+   600 and darker stay dark enough for white text and small labels on white. */
+@theme {
+  --color-teal-50: #f0fff2;
+  --color-teal-100: #d9ffe0;
+  --color-teal-200: #b0ffbf;
+  --color-teal-300: #74ff8f;
+  --color-teal-400: #3dff63;
+  --color-teal-500: #1fe048;
+  --color-teal-600: #0b8a27;
+  --color-teal-700: #076b1f;
+  --color-teal-800: #075a1b;
+  --color-teal-900: #084818;
+  --color-teal-950: #03290c;
+}
+
+/* Range sliders in the studio pick up the green too. */
+input[type="range"] { accent-color: #1fe048; }
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
-  background-image: radial-gradient(circle at top, rgba(45, 212, 191, 0.16), transparent 32%), linear-gradient(180deg, #f6fffd 0%, #fff8f6 100%);
+  background-image: radial-gradient(circle at top, rgba(61, 255, 99, 0.16), transparent 32%), linear-gradient(180deg, #f5fff6 0%, #f7f5ff 100%);
 }
 
 /* SingSong-E headings use a rounded display face (app/layout.tsx loads it). */
 h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, sans-serif; letter-spacing: -0.01em; }
 
 ::selection {
-  background: rgba(45, 212, 191, 0.28);
-  color: #0f2f31;
+  background: rgba(61, 255, 99, 0.28);
+  color: #0f3018;
 }
 
 /* Scroll-in animation (components/Reveal.tsx). */
@@ -38,8 +57,8 @@ h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, 
 /* Smaller cards (with .ai-card) that also lift toward you, and whose icon lights up. */
 .glow-card-icon { transition: background-color 0.25s ease, color 0.25s ease, transform 0.25s ease; }
 .ai-card.glow-card { transition: transform 0.25s ease, box-shadow 0.3s ease, border-color 0.3s ease; }
-.ai-card.glow-card:hover { transform: translateY(-5px); box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.18), 0 20px 48px rgba(20, 184, 166, 0.26); }
-.glow-card:hover .glow-card-icon { background-color: #0f766e; color: #ffffff; transform: scale(1.1) rotate(-4deg); }
+.ai-card.glow-card:hover { transform: translateY(-5px); box-shadow: 0 0 0 3px rgba(61, 255, 99, 0.18), 0 20px 48px rgba(31, 224, 72, 0.26); }
+.glow-card:hover .glow-card-icon { background-color: #076b1f; color: #ffffff; transform: scale(1.1) rotate(-4deg); }
 @media (hover: none) { .glow-card:hover { --mx: 50%; --my: 0px; } }
 @media (prefers-reduced-motion: reduce) {
   .ai-card.glow-card, .glow-card-icon { transition: none; }
@@ -57,8 +76,8 @@ h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, 
 .ai-ui::before {
   content: ""; position: fixed; inset: -12%; z-index: -1; pointer-events: none;
   background:
-    radial-gradient(38% 42% at 18% 16%, rgba(45, 212, 191, 0.3), transparent 70%),
-    radial-gradient(34% 40% at 86% 24%, rgba(251, 113, 133, 0.16), transparent 70%),
+    radial-gradient(38% 42% at 18% 16%, rgba(61, 255, 99, 0.3), transparent 70%),
+    radial-gradient(34% 40% at 86% 24%, rgba(168, 85, 247, 0.16), transparent 70%),
     radial-gradient(40% 44% at 62% 92%, rgba(251, 191, 36, 0.14), transparent 70%);
   animation: ai-drift 22s ease-in-out infinite alternate;
 }
@@ -73,62 +92,62 @@ h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, 
   --glow-at: var(--mx, -999px) var(--my, -999px);
   border-color: transparent;
   background:
-    radial-gradient(380px circle at var(--glow-at), rgba(45, 212, 191, 0.13), transparent 70%) padding-box,
+    radial-gradient(380px circle at var(--glow-at), rgba(61, 255, 99, 0.13), transparent 70%) padding-box,
     linear-gradient(#ffffff, #ffffff) padding-box,
-    radial-gradient(460px circle at var(--glow-at), #14b8a6, rgba(251, 113, 133, 0.7) 45%, transparent 72%) border-box,
-    linear-gradient(#d5e5e6, #d5e5e6) border-box;
+    radial-gradient(460px circle at var(--glow-at), #1fe048, rgba(168, 85, 247, 0.7) 45%, transparent 72%) border-box,
+    linear-gradient(#d6e9da, #d6e9da) border-box;
 }
 /* The page's main card: its edge is a slowly turning band of color. */
 .ai-card.ai-ring {
   border: 2px solid transparent;
   background:
-    radial-gradient(420px circle at var(--glow-at), rgba(45, 212, 191, 0.12), transparent 70%) padding-box,
+    radial-gradient(420px circle at var(--glow-at), rgba(61, 255, 99, 0.12), transparent 70%) padding-box,
     linear-gradient(#ffffff, #ffffff) padding-box,
-    conic-gradient(from var(--ai-angle), #5eead4, #fda4af, #fcd34d, #14b8a6, #5eead4) border-box;
+    conic-gradient(from var(--ai-angle), #74ff8f, #d8b4fe, #fcd34d, #1fe048, #74ff8f) border-box;
   animation: ai-turn 14s linear infinite;
 }
 .ai-card, .ai-glow { transition: box-shadow 0.3s ease, border-color 0.3s ease; }
-.ai-card:hover, .ai-card:focus-within, .ai-glow:hover { box-shadow: 0 18px 50px rgba(13, 148, 136, 0.15), 0 2px 8px rgba(15, 23, 42, 0.05); }
-.ai-glow:hover { border-color: #2dd4bf; }
+.ai-card:hover, .ai-card:focus-within, .ai-glow:hover { box-shadow: 0 18px 50px rgba(11, 138, 39, 0.15), 0 2px 8px rgba(15, 23, 42, 0.05); }
+.ai-glow:hover { border-color: #3dff63; }
 
 /* Buttons and pills light up. Areas marked .ai-quiet are left out. */
 .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(.ai-quiet *) {
   transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, background-position 0.45s ease, border-color 0.18s ease, color 0.18s ease, width 0.25s ease;
 }
 @media (hover: hover) {
-  .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(:disabled):not(.ai-quiet *):hover { transform: translateY(-1px); box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2), 0 8px 22px rgba(20, 184, 166, 0.24); }
-  .ai-ui :is(button, a)[class*="border-slate"]:not(:disabled):not(.ai-quiet *):hover { border-color: #2dd4bf; }
+  .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(:disabled):not(.ai-quiet *):hover { transform: translateY(-1px); box-shadow: 0 0 0 3px rgba(61, 255, 99, 0.2), 0 8px 22px rgba(31, 224, 72, 0.24); }
+  .ai-ui :is(button, a)[class*="border-slate"]:not(:disabled):not(.ai-quiet *):hover { border-color: #3dff63; }
   .ai-ui :is(button, a).bg-slate-950:not(:disabled):not(.ai-quiet *):hover { background-position: 100% 0; }
 }
 .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(:disabled):not(.ai-quiet *):active { transform: scale(0.97); }
 /* Solid buttons (no gradient sweep), so the studio reads differently from Mate-E. */
-.ai-ui :is(button, a).bg-slate-950:not(:disabled):not(.ai-quiet *) { background-color: #0b2526; }
-@media (hover: hover) { .ai-ui :is(button, a):is(.bg-teal-600, .bg-teal-700):not(:disabled):hover { background-color: #115e59; } }
-.ai-ui .ai-tab-on { box-shadow: 0 4px 16px rgba(15, 118, 110, 0.35); }
+.ai-ui :is(button, a).bg-slate-950:not(:disabled):not(.ai-quiet *) { background-color: #06200f; }
+@media (hover: hover) { .ai-ui :is(button, a):is(.bg-teal-600, .bg-teal-700):not(:disabled):hover { background-color: #075a1b; } }
+.ai-ui .ai-tab-on { box-shadow: 0 4px 16px rgba(7, 107, 31, 0.35); }
 .ai-ui :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not(.ai-quiet *) { transition: border-color 0.2s ease, box-shadow 0.2s ease; }
-.ai-ui :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not(.ai-quiet *):focus { border-color: #14b8a6; box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.2); }
+.ai-ui :is(textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])):not(.ai-quiet *):focus { border-color: #1fe048; box-shadow: 0 0 0 4px rgba(61, 255, 99, 0.2); }
 .ai-ui div[class*="h-1.5"][style*="width"] { transform-origin: left; animation: ai-grow 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 
 /* Icons beside section labels. */
-.ai-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; flex: none; border-radius: 0.6rem; color: #0f766e; background: linear-gradient(135deg, #ccfbf1, #ffe4e6); transition: color 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease; }
+.ai-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; flex: none; border-radius: 0.6rem; color: #076b1f; background: linear-gradient(135deg, #d9ffe0, #f3e8ff); transition: color 0.3s ease, box-shadow 0.3s ease, background-color 0.3s ease; }
 .ai-icon svg { width: 1.05rem; height: 1.05rem; }
-.ai-card:hover .ai-icon, .ai-card:focus-within .ai-icon { color: #ffffff; background: linear-gradient(135deg, #0d9488, #f43f5e); box-shadow: 0 0 16px rgba(45, 212, 191, 0.5); }
+.ai-card:hover .ai-icon, .ai-card:focus-within .ai-icon { color: #ffffff; background: linear-gradient(135deg, #0b8a27, #a855f7); box-shadow: 0 0 16px rgba(61, 255, 99, 0.5); }
 /* The top bar sits outside .ai-ui, so its buttons bring their own light. */
 .nav-glow { white-space: nowrap; transition: box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease; }
-.nav-glow:hover { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.2), 0 6px 18px rgba(20, 184, 166, 0.24); }
+.nav-glow:hover { border-color: #3dff63; box-shadow: 0 0 0 3px rgba(61, 255, 99, 0.2), 0 6px 18px rgba(31, 224, 72, 0.24); }
 
 /* Titles are solid ink; .ai-mark puts a coral highlighter stroke under a word. */
-.ai-title { text-wrap: balance; color: #072a2b; }
-.ai-mark { background: linear-gradient(transparent 64%, rgba(251, 113, 133, 0.38) 64%, rgba(251, 113, 133, 0.38) 90%, transparent 90%); -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 0.08em; }
-.stage .ai-mark { color: #5eead4; background: none; padding: 0; }
+.ai-title { text-wrap: balance; color: #062a12; }
+.ai-mark { background: linear-gradient(transparent 64%, rgba(168, 85, 247, 0.38) 64%, rgba(168, 85, 247, 0.38) 90%, transparent 90%); -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 0 0.08em; }
+.stage .ai-mark { color: #b6ffc4; background: none; padding: 0; text-shadow: 0 0 6px #3dff63, 0 0 18px rgba(61, 255, 99, 0.85), 0 0 42px rgba(31, 224, 72, 0.6); }
 
 /* The homepage "stage": a dark card with stave lines and a soft spotlight. */
 .stage {
   background:
-    radial-gradient(60% 70% at 78% 40%, rgba(45, 212, 191, 0.28), transparent 70%),
-    radial-gradient(40% 50% at 10% 100%, rgba(251, 113, 133, 0.22), transparent 70%),
+    radial-gradient(60% 70% at 78% 40%, rgba(61, 255, 99, 0.28), transparent 70%),
+    radial-gradient(40% 50% at 10% 100%, rgba(168, 85, 247, 0.22), transparent 70%),
     repeating-linear-gradient(180deg, transparent 0 26px, rgba(255, 255, 255, 0.045) 26px 27px),
-    #06201f;
+    #03130a;
 }
 
 /* Equalizer bars (components/Equalizer.tsx). */
@@ -139,6 +158,29 @@ h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, 
 .eq > span:nth-child(4) { animation-delay: -0.15s; animation-duration: 1s; }
 .eq > span:nth-child(5) { animation-delay: -0.8s; animation-duration: 1.2s; }
 
+/* Lightsaber glow for small accents, such as the "-E" in the wordmark. */
+.saber-text { text-shadow: 0 0 8px rgba(61, 255, 99, 0.55); }
+/* Buttons on the dark homepage stage glow like a blade. */
+.stage .bg-teal-300 { box-shadow: 0 0 0 1px #b0ffbf, 0 0 18px rgba(61, 255, 99, 0.55), 0 0 42px rgba(31, 224, 72, 0.3); }
+.stage .eq > span { box-shadow: 0 0 8px rgba(61, 255, 99, 0.8); }
+
+/* The singing robot on the homepage (components/HeroRobot.tsx): it hops in, sways to the beat,
+   sends out sound rings and lets music notes rise from the mic. Hover or tap and it dances faster. */
+@keyframes robot-enter { 0% { opacity: 0; transform: translateY(30px) scale(0.7) rotate(-8deg); } 60% { opacity: 1; transform: translateY(-8px) scale(1.05) rotate(3deg); } 100% { opacity: 1; transform: none; } }
+@keyframes robot-groove { 0%, 100% { transform: translateY(0) rotate(-3deg); } 25% { transform: translateY(-5%) rotate(0deg); } 50% { transform: translateY(0) rotate(3deg); } 75% { transform: translateY(-5%) rotate(0deg); } }
+@keyframes robot-dance { 0%, 100% { transform: translateY(0) rotate(-7deg) scale(1); } 25% { transform: translateY(-9%) rotate(0deg) scale(1.04); } 50% { transform: translateY(0) rotate(7deg) scale(1); } 75% { transform: translateY(-9%) rotate(0deg) scale(1.04); } }
+@keyframes sound-ring { 0% { transform: scale(0.55); opacity: 0.7; } 100% { transform: scale(1.35); opacity: 0; } }
+@keyframes note-rise { 0% { transform: translate(0, 0) rotate(0deg) scale(0.6); opacity: 0; } 15% { opacity: 1; } 100% { transform: translate(var(--note-x, 30px), -120px) rotate(var(--note-r, 20deg)) scale(1.1); opacity: 0; } }
+@keyframes glow-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.95); } 50% { opacity: 0.9; transform: scale(1.05); } }
+.hero-robot { animation: robot-enter 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.hero-robot-body { transform-origin: 50% 92%; animation: robot-groove 1.6s ease-in-out 0.9s infinite; }
+.hero-robot:hover .hero-robot-body, .hero-robot:focus-visible .hero-robot-body, .hero-robot[data-dancing="true"] .hero-robot-body { animation: robot-dance 0.55s ease-in-out infinite; }
+.hero-ring { position: absolute; inset: 8%; border-radius: 9999px; border: 2px solid rgba(61, 255, 99, 0.55); box-shadow: 0 0 22px rgba(61, 255, 99, 0.35), inset 0 0 22px rgba(61, 255, 99, 0.2); animation: sound-ring 2.4s ease-out infinite; }
+.hero-ring:nth-child(2) { animation-delay: 0.8s; }
+.hero-ring:nth-child(3) { animation-delay: 1.6s; }
+.hero-glow { position: absolute; inset: 18%; border-radius: 9999px; background: radial-gradient(circle, rgba(61, 255, 99, 0.45), transparent 70%); filter: blur(18px); animation: glow-pulse 1.6s ease-in-out infinite; }
+.hero-note { position: absolute; color: #74ff8f; filter: drop-shadow(0 0 6px rgba(61, 255, 99, 0.9)); opacity: 0; animation: note-rise 3s ease-out infinite; }
+
 /* The robot on the homepage floats gently. */
 @keyframes art-float { 0%, 100% { transform: translateY(-3%); } 50% { transform: translateY(3%); } }
 @media (prefers-reduced-motion: no-preference) {
@@ -146,7 +188,8 @@ h1, h2, h3, .font-display { font-family: var(--font-display), Arial, Helvetica, 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ai-ui::before, .ai-stagger > *, .ai-rise, .ai-card.ai-ring, .ai-ui div[class*="h-1.5"][style*="width"], .eq > span { animation: none; }
+  .ai-ui::before, .ai-stagger > *, .ai-rise, .ai-card.ai-ring, .ai-ui div[class*="h-1.5"][style*="width"], .eq > span, .hero-robot, .hero-robot-body, .hero-ring, .hero-glow { animation: none !important; }
+  .hero-note, .hero-ring { display: none; }
   .ai-ui :is(button, a):is([class*="border"], [class*="bg-"]):not(.ai-quiet *) { transition: none; transform: none !important; }
 }
 @media print {
