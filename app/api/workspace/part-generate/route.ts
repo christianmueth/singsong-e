@@ -57,11 +57,21 @@ function allow(userId: string, sketchId?: string, cap = SKETCH_CALLS) {
 
 type Messages = ReturnType<typeof buildPartMessages>;
 
+/**
+ * Which model does what. Planning a song (plan, arrange) is a few calls that shape everything after,
+ * so it can use a stronger model (OPENAI_PLAN_MODEL) while the many note-writing calls use
+ * OPENAI_PART_MODEL. Both fall back to OPENAI_MODEL, then gpt-4o-mini.
+ * scripts/compare-models.ts measures models on the same prompts to help choose.
+ */
+type Task = "plan" | "part";
+const modelFor = (task: Task) => (task === "plan" ? process.env.OPENAI_PLAN_MODEL : process.env.OPENAI_PART_MODEL)?.trim() || undefined;
+
 /** Calls the model with a strict schema; some models or providers reject that, so retry once in plain JSON mode. */
-async function ask(messages: Messages, schema: unknown, temperature: number) {
-  let result = await callLLMResult(messages, 6000, temperature, { guidedJson: schema, timeoutMs: 55_000 });
+async function ask(messages: Messages, schema: unknown, temperature: number, task: Task) {
+  const model = modelFor(task);
+  let result = await callLLMResult(messages, 6000, temperature, { guidedJson: schema, timeoutMs: 55_000, model });
   if (!result.ok && result.reason === "HTTP_ERROR" && result.httpStatus === 400) {
-    result = await callLLMResult(messages, 6000, 1, { responseFormat: { type: "json_object" }, timeoutMs: 55_000 });
+    result = await callLLMResult(messages, 6000, 1, { responseFormat: { type: "json_object" }, timeoutMs: 55_000, model });
   }
   return result;
 }
@@ -92,7 +102,7 @@ export async function POST(req: Request) {
   if (body?.mode === "plan") {
     const parsed = parsePlanRequest(body);
     if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
-    const result = await ask(buildPlanMessages(parsed.request), PLAN_SCHEMA, 0.9);
+    const result = await ask(buildPlanMessages(parsed.request), PLAN_SCHEMA, 0.9, "plan");
     if (!result.ok) return failure(result.reason);
     const plan = parsePlan(result.content, parsed.request);
     if (!plan) return NextResponse.json({ ok: false, error: "The AI's plan couldn't be read. Try again." }, { status: 502 });
@@ -102,7 +112,7 @@ export async function POST(req: Request) {
   if (body?.mode === "arrange") {
     const parsed = parseArrangeRequest(body);
     if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
-    const result = await ask(buildArrangeMessages(parsed.request), arrangeSchema(parsed.request.vocals), 0.9);
+    const result = await ask(buildArrangeMessages(parsed.request), arrangeSchema(parsed.request.vocals), 0.9, "plan");
     if (!result.ok) return failure(result.reason);
     const arrangement = parseArrangement(result.content, parsed.request);
     if (!arrangement) return NextResponse.json({ ok: false, error: "The AI's song plan couldn't be read. Try again." }, { status: 502 });
@@ -113,7 +123,7 @@ export async function POST(req: Request) {
   if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
   const request: PartRequest = parsed.request;
   const count = request.versions ?? 1;
-  const results = await Promise.all(Array.from({ length: count }, (_, variant) => ask(buildPartMessages(request, variant), partSchema(request), 0.8 + variant * 0.1)));
+  const results = await Promise.all(Array.from({ length: count }, (_, variant) => ask(buildPartMessages(request, variant), partSchema(request), 0.8 + variant * 0.1, "part")));
   const versions: PartResult[] = [];
   for (const result of results) {
     if (!result.ok) continue;

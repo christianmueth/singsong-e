@@ -111,6 +111,8 @@ export type CallLLMOptions = {
   extraBody?: Record<string, unknown>;
   timeoutMs?: number;
   disableOpenAICompat?: boolean;
+  /** Overrides OPENAI_MODEL for this call. */
+  model?: string;
 };
 
 export async function callLLMResult(
@@ -120,7 +122,7 @@ export async function callLLMResult(
   options?: CallLLMOptions
 ): Promise<CallLLMResult> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
-  const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const model = options?.model?.trim() || process.env.OPENAI_MODEL || "gpt-4o-mini";
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
   const endpoint = `${baseUrl}/chat/completions`;
   const timeoutMs =
@@ -146,35 +148,49 @@ export async function callLLMResult(
         }
       : undefined);
 
-  const body = JSON.stringify({
-    model,
-    messages,
-    max_tokens: maxTokens,
-    temperature,
-    ...(typeof options?.topP === "number" ? { top_p: options.topP } : {}),
-    ...(Array.isArray(options?.stop) && options.stop.length ? { stop: options.stop } : {}),
-    ...(responseFormat ? { response_format: responseFormat } : {}),
-    ...(options?.extraBody || {}),
-  });
+  // Reasoning models (o-series, gpt-5 and later) take max_completion_tokens and no temperature or
+  // top_p. Known names start that way; any other model that rejects the older fields gets one retry.
+  const makeBody = (reasoning: boolean) =>
+    JSON.stringify({
+      model,
+      messages,
+      ...(reasoning ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens, temperature }),
+      ...(!reasoning && typeof options?.topP === "number" ? { top_p: options.topP } : {}),
+      ...(Array.isArray(options?.stop) && options.stop.length ? { stop: options.stop } : {}),
+      ...(responseFormat ? { response_format: responseFormat } : {}),
+      ...(options?.extraBody || {}),
+    });
+  let reasoning = /^(o\d|gpt-[5-9])/i.test(model);
 
   try {
     console.log(`[aiClient] Calling OpenAI chat completions at ${safeEndpointLabel(endpoint)} (model=${model})`);
 
-    const resp = await fetchWithTimeout(
-      endpoint,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
+    const send = () =>
+      fetchWithTimeout(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: makeBody(reasoning),
         },
-        body,
-      },
-      timeoutMs
-    );
+        timeoutMs
+      );
+    let resp = await send();
+    let errorText = "";
+    if (!resp.ok && resp.status === 400 && !reasoning) {
+      errorText = await resp.text().catch(() => "");
+      if (/max_tokens|temperature|top_p|unsupported_(parameter|value)/i.test(errorText)) {
+        reasoning = true;
+        resp = await send();
+        errorText = "";
+      }
+    }
 
     if (!resp.ok) {
-      const errorText = await resp.text().catch(() => "");
+      errorText = errorText || (await resp.text().catch(() => ""));
       console.error(`[aiClient] OpenAI API error: ${resp.status} ${String(errorText || "").slice(0, 500)}`);
       return {
         ok: false,
