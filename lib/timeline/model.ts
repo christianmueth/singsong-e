@@ -39,6 +39,8 @@ export type Track = {
   pan: number;
   mute: boolean;
   solo: boolean;
+  /** Sound preset from effects.ts ("warm", "spacious" and so on); none means dry. */
+  effect?: string;
 };
 
 export type Project = {

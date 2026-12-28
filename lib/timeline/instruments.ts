@@ -4,6 +4,7 @@
  * The ids "keys", "bass", "lead", "pad" and "drums" are kept from the first version so saved
  * projects keep their sounds.
  */
+import { SAMPLE_SETS } from "./sample-sets";
 
 export type Envelope = { attack: number; decay: number; sustain: number; release: number };
 export type Vibrato = { rate: number; depth: number; delay?: number };
@@ -32,7 +33,9 @@ export type Engine =
   | { kind: "piano"; brightness: number }
   /** Sung vowels: a buzzy source through vocal formant filters. */
   | { kind: "formant"; vowel: "a" | "o" | "u"; vibrato?: Vibrato; breath?: number }
-  | { kind: "drums"; kit: "standard" | "808" | "dance" | "lofi" };
+  | { kind: "drums"; kit: "standard" | "808" | "dance" | "lofi" }
+  /** Recorded samples (public/samples/<set>), with a synth instrument that plays until they have loaded. */
+  | { kind: "sampled"; set: string; fallback: string };
 
 export type InstrumentDef = {
   id: string;
@@ -126,6 +129,42 @@ export const INSTRUMENT_DEFS: InstrumentDef[] = [
   { id: "drumslofi", label: "Lo-fi kit", category: "Drums", words: "dusty, crunchy lo-fi hip-hop drum kit", range: [35, 81], env: HOLD, level: 1, engine: { kind: "drums", kit: "lofi" } },
 ];
 
+/** Recorded instruments: real samples, listed after the synth ones in each group. */
+const RECORDED: { id: string; label: string; category: Category; words: string; set: string; fallback: string; level: number }[] = [
+  { id: "rpiano", label: "Grand piano (recorded)", category: "Keys", words: "recorded acoustic grand piano (Steinway)", set: "rpiano", fallback: "piano", level: 1.3 },
+  { id: "rorgan", label: "Pipe organ (recorded)", category: "Keys", words: "recorded pipe organ", set: "rorgan", fallback: "churchorgan", level: 0.9 },
+  { id: "rharpsichord", label: "Harpsichord (recorded)", category: "Keys", words: "recorded Flemish harpsichord", set: "rharpsichord", fallback: "harpsichord", level: 0.55 },
+  { id: "rvibes", label: "Vibraphone (recorded)", category: "Keys", words: "recorded vibraphone, soft mallets", set: "rvibes", fallback: "vibraphone", level: 1.6 },
+  { id: "rmarimba", label: "Marimba (recorded)", category: "Keys", words: "recorded marimba", set: "rmarimba", fallback: "marimba", level: 1.35 },
+  { id: "rxylo", label: "Xylophone (recorded)", category: "Keys", words: "recorded xylophone", set: "rxylo", fallback: "marimba", level: 2 },
+  { id: "rupright", label: "Upright bass (recorded)", category: "Bass", words: "recorded plucked upright (double) bass", set: "rupright", fallback: "upright", level: 1.05 },
+  { id: "rebass", label: "Electric bass (recorded)", category: "Bass", words: "recorded electric bass guitar", set: "rebass", fallback: "fingerbass", level: 0.8 },
+  { id: "rharp", label: "Harp (recorded)", category: "Guitar & plucked", words: "recorded concert harp", set: "rharp", fallback: "harp", level: 1.05 },
+  { id: "rcello", label: "Cello (recorded)", category: "Orchestral", words: "recorded solo cello", set: "rcello", fallback: "cello", level: 0.95 },
+  { id: "rsax", label: "Tenor sax (recorded)", category: "Orchestral", words: "recorded tenor saxophone", set: "rsax", fallback: "sax", level: 0.7 },
+  { id: "rdrums", label: "Acoustic kit (recorded)", category: "Drums", words: "recorded acoustic drum kit and percussion", set: "rdrums", fallback: "drums", level: 1.5 },
+];
+for (const item of RECORDED) {
+  const set = SAMPLE_SETS[item.set];
+  const fallback = INSTRUMENT_DEFS.find((def) => def.id === item.fallback);
+  if (!set || !fallback) continue;
+  // The writing range: the fallback's comfortable range, within the notes the samples cover.
+  const lo = Math.max(fallback.range[0], set.regions[0].lo);
+  const hi = Math.min(fallback.range[1], set.regions[set.regions.length - 1].hi);
+  INSTRUMENT_DEFS.push({
+    id: item.id,
+    label: item.label,
+    category: item.category,
+    words: item.words,
+    range: set.drums ? fallback.range : [lo, Math.max(lo + 12, hi)],
+    env: { attack: 0.002, decay: 1, sustain: 1, release: set.release },
+    level: item.level,
+    engine: { kind: "sampled", set: item.set, fallback: item.fallback },
+  });
+}
+// Keep each group together in menus: synth instruments first, then recorded ones.
+INSTRUMENT_DEFS.sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
+
 const BY_ID = new Map(INSTRUMENT_DEFS.map((def) => [def.id, def]));
 
 /** The instrument for an id; unknown ids (for example from a newer version) fall back to the electric piano. */
@@ -134,7 +173,15 @@ export function getInstrument(id: string): InstrumentDef {
 }
 
 export const isInstrument = (id: unknown): id is string => typeof id === "string" && BY_ID.has(id);
-export const isDrumKit = (id: string) => getInstrument(id).engine.kind === "drums";
+export const isDrumKit = (id: string) => {
+  const engine = getInstrument(id).engine;
+  return engine.kind === "drums" || (engine.kind === "sampled" && Boolean(SAMPLE_SETS[engine.set]?.drums));
+};
+/** The sample set a recorded instrument needs, if any. */
+export const sampleSetOf = (id: string) => {
+  const engine = getInstrument(id).engine;
+  return engine.kind === "sampled" ? engine.set : null;
+};
 
 /** General MIDI drum and percussion sounds every kit plays, with their names. */
 export const DRUM_NAMES: Record<number, string> = {

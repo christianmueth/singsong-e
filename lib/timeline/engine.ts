@@ -9,12 +9,14 @@
  * sample carries an AudioContext frame number. The take is then placed on the timeline using that
  * clock minus the round-trip latency (output + input + a user offset), which differs per device.
  */
-import { isDrumKit } from "./instruments";
+import { connectEffect, effectTail } from "./effects";
+import { isDrumKit, sampleSetOf } from "./instruments";
 import { renderKey } from "./midi";
 import { beatLength, projectLength, audibleTrackIds, type Clip, type InstrumentId, type Project } from "./model";
+import { isSetLoaded, loadSampleSet } from "./samples";
 import { renderMidi, SYNTH_RATE } from "./synth";
 
-type TrackNodes = { gain: GainNode; pan: StereoPannerNode };
+type TrackNodes = { gain: GainNode; pan: StereoPannerNode; effect: string; chain: AudioNode[] };
 /** One run through part of the timeline: timeline [posStart, posEnd) plays from ctxStart. */
 type Pass = { ctxStart: number; posStart: number; posEnd: number; clickCursor: number };
 type Recording = { node: AudioWorkletNode; source: MediaStreamAudioSourceNode; sink: GainNode; stream: MediaStream; chunks: Float32Array[]; firstFrame: number | null; inputLatency: number };
@@ -58,7 +60,9 @@ export class TimelineEngine {
   bufferFor(clip: Clip, tempo: number): AudioBuffer | undefined {
     if (!clip.midi) return this.buffers.get(clip.bufferId);
     if (clip.midi.notes.length === 0) return undefined;
-    const key = renderKey(clip, tempo);
+    // A recorded instrument sounds different once its samples arrive, so that is part of the key.
+    const set = sampleSetOf(clip.midi.instrument);
+    const key = renderKey(clip, tempo) + (set && isSetLoaded(set) ? "|rec" : "");
     let buffer = this.midiCache.get(key);
     if (buffer) {
       // Keep recently used renders at the end so the oldest are dropped first.
@@ -73,10 +77,29 @@ export class TimelineEngine {
     return buffer;
   }
 
+  /**
+   * Loads the samples of the recorded instruments a project uses. Resolves true if a set finished
+   * loading (sounds changed). With a timeout, gives up waiting after that many milliseconds; the
+   * loading carries on and the synth stand-in plays meanwhile.
+   */
+  async loadInstruments(project: Project, timeoutMs?: number) {
+    const sets = new Set<string>();
+    for (const clip of project.clips) {
+      const set = clip.midi ? sampleSetOf(clip.midi.instrument) : null;
+      if (set && !isSetLoaded(set)) sets.add(set);
+    }
+    if (sets.size === 0) return false;
+    const loaded = Promise.all([...sets].map(loadSampleSet)).then((results) => results.some(Boolean));
+    if (timeoutMs === undefined) return loaded;
+    return Promise.race([loaded, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))]);
+  }
+
   /** Plays one note straight away, to hear it while editing. */
   async previewNote(instrument: InstrumentId, pitch: number, velocity = 100) {
     const ctx = await this.ensure();
     if (!this.master) return;
+    const set = sampleSetOf(instrument);
+    if (set && !isSetLoaded(set)) await Promise.race([loadSampleSet(set), new Promise((resolve) => setTimeout(resolve, 1500))]);
     const data = renderMidi({ instrument, notes: [{ pitch, start: 0, length: 0.5, velocity }] }, 120, 0.6);
     const buffer = new AudioBuffer({ length: data.length, numberOfChannels: 1, sampleRate: SYNTH_RATE });
     buffer.copyToChannel(data, 0);
@@ -123,6 +146,13 @@ export class TimelineEngine {
       const nodes = this.nodesFor(track.id);
       nodes.gain.gain.setTargetAtTime(audible.has(track.id) ? track.volume : 0, this.ctx.currentTime, 0.01);
       nodes.pan.pan.setTargetAtTime(track.pan, this.ctx.currentTime, 0.01);
+      const effect = track.effect ?? "dry";
+      if (nodes.effect !== effect) {
+        nodes.gain.disconnect();
+        for (const node of nodes.chain) node.disconnect();
+        nodes.chain = connectEffect(this.ctx, effect, nodes.gain, nodes.pan);
+        nodes.effect = effect;
+      }
     }
   }
 
@@ -233,7 +263,8 @@ export class TimelineEngine {
 
   /** Renders the whole mix offline, faster than real time, for export. */
   async renderMix(project: Project, sampleRate = 44100) {
-    const length = projectLength(project);
+    // Reverb rings on after the last clip, so the export runs on long enough to keep it.
+    const length = projectLength(project) + effectTail(project.tracks.map((track) => track.effect));
     const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(length * sampleRate)), sampleRate);
     const master = offline.createGain();
     master.connect(offline.destination);
@@ -244,7 +275,8 @@ export class TimelineEngine {
       const pan = offline.createStereoPanner();
       gain.gain.value = audible.has(track.id) ? track.volume : 0;
       pan.pan.value = track.pan;
-      gain.connect(pan).connect(master);
+      connectEffect(offline, track.effect, gain, pan);
+      pan.connect(master);
       nodes.set(track.id, gain);
     }
     for (const clip of project.clips) {
@@ -277,8 +309,8 @@ export class TimelineEngine {
     if (!nodes && this.ctx && this.master) {
       const gain = this.ctx.createGain();
       const pan = this.ctx.createStereoPanner();
-      gain.connect(pan).connect(this.master);
-      nodes = { gain, pan };
+      pan.connect(this.master);
+      nodes = { gain, pan, effect: "dry", chain: connectEffect(this.ctx, "dry", gain, pan) };
       this.trackNodes.set(trackId, nodes);
     }
     return nodes as TrackNodes;

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
+import { EFFECTS } from "@/lib/timeline/effects";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
@@ -183,6 +184,14 @@ export default function TimelineEditor() {
     engine.applyMix(project);
     syncPlayback();
   }, [engine, project, syncPlayback]);
+
+  // Recorded instruments load their samples when first used; playback then switches to them.
+  useEffect(() => {
+    // No cleanup: an edit while loading must not cancel the switch to the recorded sound.
+    void engine.loadInstruments(project).then((changed) => {
+      if (changed && engine.isPlaying && !engine.isRecording) engine.play(projectRef.current, engine.position());
+    });
+  }, [engine, project]);
 
   // The playhead moves every frame without re-rendering React.
   useEffect(() => {
@@ -403,6 +412,7 @@ export default function TimelineEditor() {
       engine.stop();
       setPlaying(false);
     } else {
+      await engine.loadInstruments(projectRef.current, 2500);
       engine.play(projectRef.current, engine.position());
       setPlaying(true);
     }
@@ -1106,6 +1116,7 @@ export default function TimelineEditor() {
     setBusy("Rendering the mix…");
     try {
       await wake();
+      await engine.loadInstruments(projectRef.current);
       const rendered = await engine.renderMix(projectRef.current);
       const url = URL.createObjectURL(encodeWav(rendered));
       const link = document.createElement("a");
@@ -1418,7 +1429,7 @@ export default function TimelineEditor() {
             </label>
           </div>
           {project.tracks.map((track) => (
-            <div key={track.id} style={{ height: TRACK_H }} className="flex flex-col justify-center gap-1.5 border-b border-white/5 px-3">
+            <div key={track.id} style={{ height: TRACK_H }} className="flex flex-col justify-center gap-1 border-b border-white/5 px-3">
               <div className="flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: track.color, boxShadow: `0 0 8px ${track.color}` }} />
                 <input
@@ -1439,6 +1450,22 @@ export default function TimelineEditor() {
                 <span>Pan</span>
                 <input type="range" min={-1} max={1} step={0.01} value={track.pan} aria-label={`${track.name} pan`} onPointerDown={beginGesture} onPointerUp={endGesture} onKeyUp={endGesture} onDoubleClick={() => apply((current) => updateTrack(current, track.id, { pan: 0 }))} onChange={(event) => liveTrack(track.id, { pan: Number(event.target.value) })} className="w-14" />
               </div>
+              <label className="flex items-center gap-2 text-[10px] text-slate-400">
+                <span>Sound</span>
+                <select
+                  value={track.effect ?? "dry"}
+                  aria-label={`${track.name} sound`}
+                  title={EFFECTS.find((effect) => effect.id === (track.effect ?? "dry"))?.hint}
+                  onChange={(event) => apply((current) => updateTrack(current, track.id, { effect: event.target.value === "dry" ? undefined : event.target.value }))}
+                  className="rounded border border-white/10 bg-black/40 px-1 py-0.5 text-[10px] text-slate-200 outline-none focus:border-teal-400"
+                >
+                  {EFFECTS.map((effect) => (
+                    <option key={effect.id} value={effect.id}>
+                      {effect.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           ))}
         </div>

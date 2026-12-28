@@ -1,0 +1,49 @@
+rpiano: Splendid Grand Piano
+  Source: https://github.com/sfzinstruments/SplendidGrandPiano
+  License: Public Domain
+
+rupright: d_smolken_rubner_bass_pizz
+  Source: https://github.com/sfzinstruments
+  License: Creative Commons Zero v1.0 Universal
+
+rebass: swagbass_clean
+  Source: https://github.com/sfzinstruments
+  License: Creative Commons Zero v1.0 Universal
+
+rorgan: Pipe Organ - Quiet
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rvibes: Vibraphone - Soft Mallets
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rmarimba: Marimba
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rharp: Concert Harp
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rxylo: Xylophone - Medium Mallets
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rharpsichord: Harpsichord, Flemish - 8'
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rsax: Tenor Saxophone - Non-Vibrato
+  Source: https://github.com/sgossner/VCSL
+  License: Creative Commons 0
+
+rcello: Cello (flcellogrl's Freesound pack 12408, via tonejs-instruments)
+  Source: https://freesound.org/people/flcellogrl/packs/12408/
+  License: CC-BY 3.0
+
+rdrums: VCSL percussion
+  Source: https://github.com/sgossner/VCSL
+  License: CC0 1.0
+
+Cello samples: CC-BY 3.0, by flcellogrl (https://freesound.org/people/flcellogrl/), via https://github.com/nbrosowsky/tonejs-instruments.

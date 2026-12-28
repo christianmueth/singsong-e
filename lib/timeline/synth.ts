@@ -8,6 +8,8 @@
  */
 import { getInstrument, type Engine, type Envelope, type InstrumentDef, type Vibrato, type Wave } from "./instruments";
 import type { MidiData, Note } from "./model";
+import { SAMPLE_SETS } from "./sample-sets";
+import { isSetLoaded, sampleData } from "./samples";
 
 export { DRUM_NAMES } from "./instruments";
 export const SYNTH_RATE = 44100;
@@ -469,8 +471,71 @@ function renderDrum(out: Float32Array, at: number, note: Note, rate: number, see
   }
 }
 
+/** Reads a sample between frames, by straight-line interpolation. */
+function readAt(data: Float32Array, p: number) {
+  const i = Math.floor(p);
+  if (i < 0 || i + 1 >= data.length) return i >= 0 && i < data.length ? data[i] : 0;
+  const f = p - i;
+  return data[i] + (data[i + 1] - data[i]) * f;
+}
+
+/**
+ * Plays a note from a recorded instrument: the nearest recording, repitched. Sustained sets loop the
+ * middle of the recording with a crossfade so long notes hold. Returns false when the set has not
+ * loaded (or has no sound for a drum note), so the caller plays the synth instead.
+ */
+function renderSampled(out: Float32Array, at: number, note: Note, seconds: number, def: InstrumentDef, setId: string, rate: number) {
+  const set = SAMPLE_SETS[setId];
+  if (!set || !isSetLoaded(setId)) return false;
+  let region = set.regions.find((r) => note.pitch >= r.lo && note.pitch <= r.hi);
+  if (!region && set.drums) return false;
+  if (!region) region = set.regions.reduce((best, r) => (Math.abs(r.center - note.pitch) < Math.abs(best.center - note.pitch) ? r : best));
+  const data = sampleData(setId, region.file);
+  if (!data || data.length < 64) return false;
+  const ratio = set.drums ? 1 : 2 ** ((note.pitch - region.center) / 12);
+  const velocity = Math.max(0.05, Math.min(1, note.velocity / 127));
+  // Each recording is already evened out when loaded (samples.ts), so the sound font's own per-note
+  // volume (meant for the raw recordings) is not applied again.
+  const gain = def.level * (0.2 + 0.8 * velocity ** 1.3);
+  const held = Math.round(seconds * rate);
+  const release = Math.max(1, Math.round(set.release * rate));
+  const natural = Math.floor((data.length - 1) / ratio);
+  let total = set.drums ? Math.min(natural, 2 * rate) : set.sustain ? held + release : Math.min(natural, held + release);
+  total = Math.min(total, out.length - at);
+  if (total <= 0) return true;
+  // Loop points for sustained sets, in source frames.
+  const loopStart = Math.floor(data.length * 0.3);
+  const loopEnd = Math.floor(data.length * 0.85);
+  const fade = Math.min(4096, Math.floor((loopEnd - loopStart) / 4));
+  const span = loopEnd - loopStart - fade;
+  const base = loopStart + fade;
+  const attack = Math.round(0.001 * rate);
+  const end = Math.round(0.02 * rate);
+  for (let i = 0; i < total; i += 1) {
+    let p = i * ratio;
+    let v: number;
+    if (set.sustain && span > 0 && p >= base) {
+      p = base + ((p - base) % span);
+      if (p >= loopEnd - fade) {
+        const t = (p - (loopEnd - fade)) / fade;
+        v = readAt(data, p) * Math.cos((t * Math.PI) / 2) + readAt(data, p - span) * Math.sin((t * Math.PI) / 2);
+      } else v = readAt(data, p);
+    } else v = readAt(data, p);
+    let env = i < attack ? i / attack : 1;
+    if (!set.drums && i >= held) env *= Math.max(0, 1 - (i - held) / release) ** 2;
+    if (total - i < end) env *= (total - i) / end;
+    out[at + i] += v * gain * env;
+  }
+  return true;
+}
+
 function renderNote(out: Float32Array, at: number, note: Note, seconds: number, def: InstrumentDef, rate: number, seed: number) {
   const engine = def.engine;
+  if (engine.kind === "sampled") {
+    if (rate === SYNTH_RATE && renderSampled(out, at, note, seconds, def, engine.set, rate)) return;
+    renderNote(out, at, note, seconds, getInstrument(engine.fallback), rate, seed);
+    return;
+  }
   if (engine.kind === "drums") {
     renderDrum(out, at, note, rate, seed, engine.kit);
     return;
