@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { INSTRUMENT_GROUPS, instrumentLabel } from "@/lib/timeline/midi";
+import type { CustomInstrument } from "@/lib/timeline/custom-instruments";
+import { instrumentLabel } from "@/lib/timeline/midi";
+import InstrumentSelect from "./InstrumentSelect";
 import type { InstrumentId, Note } from "@/lib/timeline/model";
 import { AUTO, MAX_BARS } from "@/lib/timeline/generate";
 
@@ -44,10 +46,13 @@ type Props = {
   /** Plays the song from the start of the part. */
   onPlay: (startBar: number) => void;
   onClose: () => void;
+  /** The project's own instruments, and a way to find or design one from a description. */
+  customs: readonly CustomInstrument[];
+  onDescribe: (description: string) => Promise<string>;
 };
 
 /** "Generate a part": describe it in a sentence; the rest is worked out from the song. */
-export default function GeneratePanel({ initial, suggestion, onDetect, onGenerate, onChoose, onRevise, onPlay, onClose }: Props) {
+export default function GeneratePanel({ initial, suggestion, onDetect, onGenerate, onChoose, onRevise, onPlay, onClose, customs, onDescribe }: Props) {
   const [form, setForm] = useState<GenerateForm>(initial);
   const [busy, setBusy] = useState<"detect" | "generate" | Change | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -202,21 +207,12 @@ export default function GeneratePanel({ initial, suggestion, onDetect, onGenerat
           {form.key ? `, ${form.key}` : ""}
         </summary>
         <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1 text-xs text-slate-300">
-            Instrument
-            <select value={form.instrument} onChange={(event) => set("instrument", event.target.value as InstrumentId)} className={field}>
-              <option value={AUTO}>Let the AI choose</option>
-              {INSTRUMENT_GROUPS.map((group) => (
-                <optgroup key={group.category} label={group.category}>
-                  {group.items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-col gap-1 text-xs text-slate-300">
+            <label htmlFor="generate-instrument">Instrument</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <InstrumentSelect id="generate-instrument" allowAuto tone="panel" value={form.instrument} customs={customs} onDescribe={onDescribe} onChange={(id) => set("instrument", id as InstrumentId)} className={field} />
+            </div>
+          </div>
           <label className="flex flex-col gap-1 text-xs text-slate-300">
             From bar
             <input type="number" min={1} max={999} value={form.startBar} onChange={(event) => set("startBar", Math.max(1, Math.round(Number(event.target.value) || 1)))} className={`${field} w-20`} />

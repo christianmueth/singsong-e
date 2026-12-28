@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { toast } from "sonner";
 import { EFFECTS } from "@/lib/timeline/effects";
 import { projectFromSketch, takeTrySketch, type TrySketch } from "@/lib/timeline/try-sketch";
+import { registerCustomInstruments, sanitizeCustom, type DesignResult } from "@/lib/timeline/custom-instruments";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
@@ -49,6 +50,7 @@ import {
   withRoom,
   includeTracks,
   emptyTrackCount,
+  addCustomInstrument,
   MAX_TRACKS,
   type Clip,
   type History,
@@ -99,6 +101,8 @@ export default function TimelineEditor() {
 
   const [history, setHistory] = useState<History>(() => historyOf(createProject()));
   const project = history.present;
+  // The project's own designed instruments must be known before anything reads or plays them.
+  registerCustomInstruments(project.customInstruments);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -747,7 +751,9 @@ export default function TimelineEditor() {
 
   /** Sends a request to the AI route and reads the answer, with plain-language errors. */
   const askAI = useCallback(async <T,>(body: Record<string, unknown>): Promise<T> => {
-    const response = await fetch("/api/workspace/part-generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // Send the project's designed instruments too, so the server knows any the request uses.
+    const customs = projectRef.current.customInstruments?.slice(-16);
+    const response = await fetch("/api/workspace/part-generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(customs?.length ? { ...body, customs } : body) });
     let data: { ok?: boolean; error?: string } & T;
     try {
       data = await response.json();
@@ -757,6 +763,24 @@ export default function TimelineEditor() {
     if (!response.ok || !data.ok) throw new Error(data.error || "The AI couldn't do that. Try again.");
     return data;
   }, []);
+
+  /** "Describe your own…" instrument: the AI picks the closest one we have, or designs a sound. */
+  const describeInstrument = useCallback(
+    async (description: string) => {
+      const { design } = await askAI<{ design: DesignResult }>({ mode: "instrument", name: description });
+      if (design.kind === "existing") {
+        toast.message(`For "${design.request || description}", using ${instrumentLabel(design.id)}: the closest instrument SingSong-E has.`);
+        return design.id;
+      }
+      const instrument = sanitizeCustom(design.instrument);
+      if (!instrument) throw new Error("The AI's sound couldn't be used. Try describing it differently.");
+      registerCustomInstruments([instrument]);
+      apply((current) => addCustomInstrument(current, instrument));
+      toast.success(`Made a new sound for "${instrument.label}". It's saved with this project, under Your instruments.`);
+      return instrument.id;
+    },
+    [apply, askAI],
+  );
 
   const generatePart = useCallback(
     async (form: GenerateForm): Promise<{ versions: PartVersion[]; harmony: Harmony }> => {
@@ -1620,6 +1644,8 @@ export default function TimelineEditor() {
           onRevise={revisePart}
           onPlay={(bar) => void playFromBar(bar)}
           onClose={() => setGenerateForm(null)}
+          customs={project.customInstruments ?? []}
+          onDescribe={describeInstrument}
         />
       ) : null}
 
@@ -1639,6 +1665,8 @@ export default function TimelineEditor() {
           onChange={(midi, final) => editMidi(editingClip.id, midi, final)}
           onAudition={audition}
           onClose={() => setEditingId(null)}
+          customs={project.customInstruments ?? []}
+          onDescribe={describeInstrument}
         />
       ) : null}
 

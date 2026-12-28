@@ -17,6 +17,7 @@ import {
   type PartResult,
 } from "@/lib/timeline/generate";
 import { ask } from "@/lib/timeline/ask-model";
+import { buildDesignMessages, cleanRequest, designSchema, parseDesign, registerCustomInstruments, sanitizeCustom, type CustomInstrument } from "@/lib/timeline/custom-instruments";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,8 @@ function failure(reason: string) {
 
 /**
  * Writes MIDI parts (notes, not audio) that follow the song's tempo, key, chords and other parts.
- * `mode: "plan"` instead plans a short song (tempo, key, chords and four parts) for "Start a song".
+ * `mode: "plan"` instead plans a short song (tempo, key, chords and four parts) for "Start a song",
+ * `mode: "arrange"` grows it into a full song, and `mode: "instrument"` finds or designs an instrument.
  */
 export async function POST(req: Request) {
   let userId = "local";
@@ -76,6 +78,20 @@ export async function POST(req: Request) {
   const sketchId = typeof body?.sketchId === "string" && /^[\w-]{8,64}$/.test(body.sketchId) ? body.sketchId : undefined;
   if (!allow(userId, sketchId, body?.mode === "arrange" ? SONG_CALLS : SKETCH_CALLS)) {
     return NextResponse.json({ ok: false, error: "That's a lot of AI requests in a short time. Wait a few minutes and try again." }, { status: 429 });
+  }
+
+  // Instruments the person designed, used by this request: checked, then made known for this call.
+  const customs = Array.isArray(body?.customs) ? body.customs.slice(0, 16).map(sanitizeCustom).filter((item): item is CustomInstrument => item !== null) : [];
+  registerCustomInstruments(customs);
+
+  if (body?.mode === "instrument") {
+    const request = cleanRequest(body.name);
+    if (!request) return NextResponse.json({ ok: false, error: "Describe the instrument in a few words." }, { status: 400 });
+    const result = await ask(buildDesignMessages(request), designSchema(), 0.5, "plan");
+    if (!result.ok) return failure(result.reason);
+    const design = parseDesign(result.content, request);
+    if (!design) return NextResponse.json({ ok: false, error: "The AI couldn't design that sound. Try describing it differently." }, { status: 502 });
+    return NextResponse.json({ ok: true, design });
   }
 
   if (body?.mode === "plan") {

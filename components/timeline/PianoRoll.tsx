@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { addNote, INSTRUMENT_GROUPS, isBlackKey, isDrumKit, removeNote, replaceNote, rowLabel, rowsFor, snapDown, snapRound } from "@/lib/timeline/midi";
+import type { CustomInstrument } from "@/lib/timeline/custom-instruments";
+import InstrumentSelect from "./InstrumentSelect";
+import { addNote, isBlackKey, isDrumKit, removeNote, replaceNote, rowLabel, rowsFor, snapDown, snapRound } from "@/lib/timeline/midi";
 import type { Clip, InstrumentId, MidiData, Note } from "@/lib/timeline/model";
 
 const ROW_H = 16;
@@ -25,13 +27,15 @@ type Props = {
   onChange: (midi: MidiData, final: boolean) => void;
   onAudition: (instrument: InstrumentId, pitch: number, velocity: number) => void;
   onClose: () => void;
+  customs: readonly CustomInstrument[];
+  onDescribe: (description: string) => Promise<string>;
 };
 
 /**
  * Edits a MIDI clip's notes: click to add, drag to move, drag the right edge to lengthen,
  * double-click or right-click to delete. Arrow keys move the selected note.
  */
-export default function PianoRoll({ clip, tempo, beatsPerBar, color, getPosition, onChange, onAudition, onClose }: Props) {
+export default function PianoRoll({ clip, tempo, beatsPerBar, color, getPosition, onChange, onAudition, onClose, customs, onDescribe }: Props) {
   const { midi } = clip;
   const drums = isDrumKit(midi.instrument);
   const rows = useMemo(() => rowsFor(midi.instrument), [midi.instrument]);
@@ -195,29 +199,21 @@ export default function PianoRoll({ clip, tempo, beatsPerBar, color, getPosition
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4">
         <span className="h-2.5 w-2.5 rounded-full" style={{ background: color, boxShadow: `0 0 8px ${color}` }} />
         <h2 className="font-display text-base font-semibold text-white">{clip.name}</h2>
-        <label className="ml-2 flex items-center gap-1.5 text-xs text-slate-300">
+        <label htmlFor={`instrument-${clip.id}`} className="ml-2 text-xs text-slate-300">
           Instrument
-          <select
-            value={midi.instrument}
-            onChange={(event) => {
-              const instrument = event.target.value as InstrumentId;
-              onChange({ ...midi, instrument }, true);
-              // Play a sample so the new sound is heard straight away.
-              onAudition(instrument, isDrumKit(instrument) ? 38 : 60, 100);
-            }}
-            className="rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white"
-          >
-            {INSTRUMENT_GROUPS.map((group) => (
-              <optgroup key={group.category} label={group.category}>
-                {group.items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
         </label>
+        <InstrumentSelect
+          id={`instrument-${clip.id}`}
+          value={midi.instrument}
+          customs={customs}
+          onDescribe={onDescribe}
+          onChange={(instrument) => {
+            onChange({ ...midi, instrument }, true);
+            // Play a sample so the new sound is heard straight away.
+            onAudition(instrument, isDrumKit(instrument) ? 38 : 60, 100);
+          }}
+          className="rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white"
+        />
         <label className="flex items-center gap-1.5 text-xs text-slate-300">
           Grid
           <select value={grid} onChange={(event) => setGrid(Number(event.target.value))} className="rounded-lg border border-white/15 bg-black/40 px-2 py-1 text-sm text-white">

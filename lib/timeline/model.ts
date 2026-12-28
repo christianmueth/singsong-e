@@ -4,6 +4,7 @@
  * Times are in seconds on the timeline; a clip plays `duration` seconds of its buffer from `offset`.
  * A MIDI clip has notes instead of recorded audio; its sound is synthesized from them.
  */
+import type { CustomInstrument } from "./custom-instruments";
 
 /** An instrument from instruments.ts, such as "piano", "fingerbass" or "drums808". */
 export type InstrumentId = string;
@@ -54,6 +55,8 @@ export type Project = {
   sketch?: SketchInfo;
   /** Lyrics written for the song, as plain text. */
   lyrics?: string;
+  /** Instruments designed from a description (custom-instruments.ts), saved so they play anywhere. */
+  customInstruments?: CustomInstrument[];
 };
 
 export type SketchInfo = {
@@ -224,6 +227,12 @@ export function withRoom(project: Project, enough: (value: Project) => boolean):
 export function includeTracks(project: Project, from: Project): Project {
   const missing = from.tracks.filter((track) => !project.tracks.some((item) => item.id === track.id));
   return missing.length ? { ...project, tracks: [...project.tracks, ...missing].slice(0, MAX_TRACKS) } : project;
+}
+
+/** Adds (or replaces) a designed instrument; a project keeps the 24 most recent. */
+export function addCustomInstrument(project: Project, instrument: CustomInstrument): Project {
+  const rest = (project.customInstruments ?? []).filter((item) => item.id !== instrument.id);
+  return { ...project, customInstruments: [...rest, instrument].slice(-24) };
 }
 
 export const emptyTrackCount = (project: Project) => project.tracks.filter((track) => !project.clips.some((clip) => clip.trackId === track.id)).length;

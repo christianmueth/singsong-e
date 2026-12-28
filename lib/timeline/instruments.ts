@@ -173,6 +173,21 @@ export function getInstrument(id: string): InstrumentDef {
 }
 
 export const isInstrument = (id: unknown): id is string => typeof id === "string" && BY_ID.has(id);
+
+/**
+ * Instruments people designed (custom-instruments.ts), added while the page or server runs. Only
+ * "custom-" ids, so a built-in can't be replaced; the oldest are dropped past a limit.
+ */
+const MAX_CUSTOM = 300;
+const customIds: string[] = [];
+export function registerInstrument(def: InstrumentDef) {
+  if (!def.id.startsWith("custom-")) return;
+  if (!BY_ID.has(def.id)) {
+    customIds.push(def.id);
+    if (customIds.length > MAX_CUSTOM) BY_ID.delete(customIds.shift() as string);
+  }
+  BY_ID.set(def.id, def);
+}
 export const isDrumKit = (id: string) => {
   const engine = getInstrument(id).engine;
   return engine.kind === "drums" || (engine.kind === "sampled" && Boolean(SAMPLE_SETS[engine.set]?.drums));
