@@ -14,6 +14,7 @@ import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
 import { transcribeClip } from "@/lib/timeline/transcribe";
 import { MAX_TRANSCRIBE_SECONDS, modeFor, toClipNotes } from "@/lib/timeline/transcribe-shared";
 import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
+import { ROLE_MIX } from "@/lib/timeline/production";
 import PianoRoll from "@/components/timeline/PianoRoll";
 import { AUTO, SKETCH_BARS, type Arrangement, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
 import { isDrumKit } from "@/lib/timeline/instruments";
@@ -936,7 +937,9 @@ export default function TimelineEditor() {
       const existing = contextFor(base, sketchStart, SKETCH_BARS);
       let heard: { key: string; chords: string[] } | null = null;
       if (others) heard = await detectHarmony(startBar, SKETCH_BARS).catch(() => null);
-      const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, key: heard?.key, chords: heard?.chords, sketchId });
+      // In an empty project the AI may choose 3/4 (a waltz feel) as well as 4/4.
+      const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, meterLocked: others, key: heard?.key, chords: heard?.chords, sketchId });
+      const beatsPerBar = others ? base.beatsPerBar : plan.beatsPerBar === 3 ? 3 : 4;
       const written: { role: Role; instrument: InstrumentId; notes: MidiData["notes"] }[] = [];
       const skipped: string[] = [];
       for (const part of plan.parts) {
@@ -945,7 +948,7 @@ export default function TimelineEditor() {
           prompt: `${part.description}${plan.feel ? ` The song: ${plan.feel}` : ""}`,
           instrument: part.instrument,
           tempo: plan.tempo,
-          beatsPerBar: base.beatsPerBar,
+          beatsPerBar,
           bars: SKETCH_BARS,
           key: plan.key,
           chords: plan.chords,
@@ -961,6 +964,7 @@ export default function TimelineEditor() {
       // Everything goes in as one change, so a single Undo removes the whole sketch.
       if (projectRef.current !== before) base = roomy(strip(projectRef.current));
       let next = tempoLocked ? base : setTempo(base, plan.tempo);
+      if (next.beatsPerBar !== beatsPerBar) next = { ...next, beatsPerBar };
       const bar = barLength(next);
       const start = (startBar - 1) * bar;
       const duration = SKETCH_BARS * bar;
@@ -980,12 +984,15 @@ export default function TimelineEditor() {
         const clip = { ...createMidiClip(trackId, start, duration, part.instrument), name: `${instrumentLabel(part.instrument)} (AI)`, midi: { instrument: part.instrument, notes: part.notes } };
         next = addClip(next, clip);
         const track = next.tracks.find((item) => item.id === trackId);
-        if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role] });
+        // A fresh track also gets a producer's starting mix for its part (sound, level, stereo place).
+        if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role], ...ROLE_MIX[part.role] });
         clipIds.push(clip.id);
         parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
       }
-      const final: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
+      const final: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
       setHistory((value) => commit(value, final));
+      // "Full song" can follow straight on, before React has rendered this change.
+      projectRef.current = final;
       setSelectedId(null);
       setEditingId(null);
       if (nameRef.current === "Untitled project") {
@@ -1021,11 +1028,13 @@ export default function TimelineEditor() {
       const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
       // Check for room before spending AI requests: every sketch track must be free for the whole song.
       const songEnd = start + totalBars * bar;
-      const vocalFree = (value: Project) => value.tracks.some((track) => !value.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id));
-      const base = vocals ? withRoom(strip(before), vocalFree) : strip(before);
+      // Free tracks for the vocal melody (if any) and the string pad; the pad is skipped if there is no room.
+      const freeTracks = (value: Project) => value.tracks.filter((track) => !value.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id));
+      const base = withRoom(strip(before), (value) => freeTracks(value).length >= (vocals ? 2 : 1));
       const blocked = sketch.parts.filter((part) => base.clips.some((clip) => clip.trackId === part.trackId && clip.start < songEnd && clipEnd(clip) > start));
       if (blocked.length) throw new Error(`Other clips are in the way on the ${blocked.map((part) => ROLE_NAMES[part.role]).join(", ")} track${blocked.length > 1 ? "s" : ""}. The song needs ${totalBars} bars from bar ${sketch.startBar}.`);
-      const vocalTrack = vocals ? base.tracks.find((track) => !base.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id)) : undefined;
+      const vocalTrack = vocals ? freeTracks(base)[0] : undefined;
+      const padTrack = freeTracks(base)[vocals ? 1 : 0];
       if (vocals && !vocalTrack) throw new Error(`The vocal melody needs one more empty track, and the project has the most tracks it can (${MAX_TRACKS}). Clear one first.`);
 
       const sketchId = `sg-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
@@ -1080,15 +1089,19 @@ export default function TimelineEditor() {
       const latest = projectRef.current !== before ? includeTracks(strip(projectRef.current), base) : base;
       const tracks: SongTrack[] = sketch.parts.map((part) => ({ role: part.role, trackId: part.trackId, instrument: instruments[part.role] ?? part.instrument }));
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
-      const clips = buildSongClips({ tracks, verse, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
+      if (padTrack) tracks.push({ role: "pad", trackId: padTrack.id, instrument: "rstrings" });
+      const chords = { verse: sketch.plan.chords, chorus: sections.chorus.chords, bridge: sections.bridge.chords };
+      const clips = buildSongClips({ tracks, verse, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
       let next = clips.reduce((value, clip) => addClip(value, clip), latest);
-      if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody" });
+      if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody", ...ROLE_MIX.vocal });
+      if (padTrack && /^Track \d+$/.test(padTrack.name) && clips.some((clip) => clip.trackId === padTrack.id)) next = updateTrack(next, padTrack.id, { name: "Strings", ...ROLE_MIX.pad });
       const lyrics = vocals ? lyricsText(sketch.plan.title, arrangement.lyrics) : next.lyrics;
       const final: Project = { ...next, lyrics, sketch: { ...sketch, clipIds: clips.map((clip) => clip.id), full: vocals ? "vocals" : "instrumental" } };
       setHistory((value) => commit(value, final));
       setSelectedId(null);
       setEditingId(null);
       engine.seek(final, start);
+      projectRef.current = final;
       if (vocals) setLyricsOpen(true);
       return { bars: totalBars, skipped, lyrics: vocals ? lyrics ?? "" : "" };
     },

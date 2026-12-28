@@ -46,7 +46,7 @@ async function writePart(plan: SongPlan, role: SongPlan["parts"][number], contex
     prompt: `${role.description}${plan.feel ? ` The song: ${plan.feel}` : ""}`,
     instrument: role.instrument,
     tempo: plan.tempo,
-    beatsPerBar: 4,
+    beatsPerBar: plan.beatsPerBar,
     bars: SKETCH_BARS,
     key: plan.key,
     chords: plan.chords,
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { prompt?: unknown } | null;
   const prompt = typeof body?.prompt === "string" ? body.prompt.trim().slice(0, 300) : "";
   if (!prompt) return fail("Describe the song in a few words.", 400);
-  const parsed = parsePlanRequest({ mode: "plan", prompt, beatsPerBar: 4, bars: SKETCH_BARS, tempo: 120, tempoLocked: false });
+  const parsed = parsePlanRequest({ mode: "plan", prompt, beatsPerBar: 4, bars: SKETCH_BARS, tempo: 120, tempoLocked: false, meterLocked: false });
   if (!parsed.ok) return fail(parsed.error, 400);
 
   const ip = clientIp(req);
@@ -94,6 +94,6 @@ export async function POST(req: Request) {
     refund(ip);
     return fail("The AI couldn't write the parts. Try again in a moment.", 502);
   }
-  const sketch: TrySketch = { plan: { title: plan.title, tempo: plan.tempo, key: plan.key, chords: plan.chords, feel: plan.feel }, parts };
+  const sketch: TrySketch = { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar: plan.beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, parts };
   return NextResponse.json({ ok: true, sketch, left: Math.max(0, perIp() - (visitors.get(ip)?.length ?? 0)) });
 }

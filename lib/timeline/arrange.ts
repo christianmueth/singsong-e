@@ -4,27 +4,44 @@
  * can be edited, moved or deleted. Pure functions.
  */
 import { newId, type Clip, type InstrumentId, type Note } from "./model";
+import { padNotes, withCrash, withDynamics, withFill } from "./production";
 import type { Role } from "./theory";
 
 export type PartNotes = Partial<Record<Role, Note[]>>;
-export type SongTrack = { role: Role | "vocal"; trackId: string; instrument: InstrumentId };
+export type SongRole = Role | "vocal" | "pad";
+export type SongTrack = { role: SongRole; trackId: string; instrument: InstrumentId };
 
-type Section = { name: string; bars: number; source: "verse" | "chorus" | "bridge"; roles: (Role | "vocal")[]; fadeOut?: boolean };
+type Section = {
+  name: string;
+  bars: number;
+  source: "verse" | "chorus" | "bridge";
+  roles: SongRole[];
+  fadeOut?: boolean;
+  /** Loudness of the section's parts, 1 as written: verses sit back so the choruses lift. */
+  level: number;
+  /** Drums end the section with a fill into the next one. */
+  fill?: boolean;
+  /** Drums land with a crash on the first beat. */
+  crash?: boolean;
+};
 
-/** The song's sections. With vocals, the melody instrument steps back so the vocal line is heard. */
+/**
+ * The song's sections. With vocals, the melody instrument steps back so the vocal line is heard.
+ * The string pad comes in for the second verse, the choruses and the bridge, so the song grows.
+ */
 export function songSections(vocals: boolean): Section[] {
   const full: Role[] = ["drums", "bass", "chords", "melody"];
-  const backing: (Role | "vocal")[] = ["drums", "bass", "chords", "vocal"];
+  const backing: SongRole[] = ["drums", "bass", "chords", "vocal"];
   const main = vocals ? backing : full;
   return [
-    { name: "Intro", bars: 4, source: "verse", roles: vocals ? ["chords", "melody"] : ["chords", "drums"] },
-    { name: "Verse 1", bars: 8, source: "verse", roles: main },
-    { name: "Chorus 1", bars: 8, source: "chorus", roles: main },
-    { name: "Verse 2", bars: 8, source: "verse", roles: main },
-    { name: "Chorus 2", bars: 8, source: "chorus", roles: main },
-    { name: "Bridge", bars: 8, source: "bridge", roles: main },
-    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody"] : full },
-    { name: "Outro", bars: 4, source: "chorus", roles: ["chords", "bass"], fadeOut: true },
+    { name: "Intro", bars: 4, source: "verse", roles: vocals ? ["chords", "melody"] : ["chords", "drums"], level: 0.8 },
+    { name: "Verse 1", bars: 8, source: "verse", roles: main, level: 0.86, fill: true },
+    { name: "Chorus 1", bars: 8, source: "chorus", roles: [...main, "pad"], level: 1, crash: true },
+    { name: "Verse 2", bars: 8, source: "verse", roles: [...main, "pad"], level: 0.9, fill: true },
+    { name: "Chorus 2", bars: 8, source: "chorus", roles: [...main, "pad"], level: 1.02, crash: true, fill: true },
+    { name: "Bridge", bars: 8, source: "bridge", roles: [...main, "pad"], level: 0.88, fill: true },
+    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody", "pad"] : [...full, "pad"], level: 1.08, crash: true },
+    { name: "Outro", bars: 4, source: "chorus", roles: ["chords", "bass", "pad"], fadeOut: true, level: 0.85 },
   ];
 }
 
@@ -46,6 +63,8 @@ export type SongInput = {
   chorus: PartNotes;
   bridge: PartNotes;
   vocal?: { verse: Note[]; chorus: Note[]; bridge: Note[] };
+  /** Chord names per bar of each section, for the string pad. */
+  chords?: { verse: string[]; chorus: string[]; bridge: string[] };
   vocals: boolean;
   beatsPerBar: number;
   /** Seconds. */
@@ -62,11 +81,19 @@ export function buildSongClips(input: SongInput): Clip[] {
     for (const role of section.roles) {
       const track = input.tracks.find((item) => item.role === role);
       if (!track) continue;
-      const source = role === "vocal" ? input.vocal?.[section.source] : input[section.source][role];
+      const source =
+        role === "vocal"
+          ? input.vocal?.[section.source]
+          : role === "pad"
+            ? padNotes(input.chords?.[section.source] ?? [], section.bars, input.beatsPerBar, section.name === "Verse 2" ? 58 : 74)
+            : input[section.source][role];
       if (!source?.length) continue;
       // Outro: the start of the chorus, with its last chord held to the end.
       let notes = sliceNotes(source, 0, beats);
       if (role === "drums" && section.name === "Intro") notes = notes.filter((note) => CYMBALS.has(note.pitch));
+      if (role === "drums" && section.crash) notes = withCrash(notes);
+      if (role === "drums" && section.fill) notes = withFill(notes, beats, input.beatsPerBar);
+      if (role !== "vocal") notes = withDynamics(notes, section.level);
       if (section.fadeOut && notes.length) {
         const lastStart = Math.max(...notes.map((note) => note.start));
         notes = notes.map((note) => (note.start === lastStart ? { ...note, length: +(beats - note.start).toFixed(4) } : note));

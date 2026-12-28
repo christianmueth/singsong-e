@@ -2,11 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import HomeClerkAuthControls from "@/components/HomeClerkAuthControls";
+import { TimelineEngine } from "@/lib/timeline/engine";
 import { SKETCH_BARS } from "@/lib/timeline/generate";
-import { getInstrument, isDrumKit, sampleSetOf } from "@/lib/timeline/instruments";
-import { loadSampleSet } from "@/lib/timeline/samples";
-import { renderMidi, SYNTH_RATE } from "@/lib/timeline/synth";
-import { parseTrySketch, saveTrySketch, type TrySketch as Sketch } from "@/lib/timeline/try-sketch";
+import { getInstrument, isDrumKit } from "@/lib/timeline/instruments";
+import { parseTrySketch, projectFromSketch, saveTrySketch, type TrySketch as Sketch } from "@/lib/timeline/try-sketch";
 
 const TIMELINE_HREF = "/app/workspace/timeline";
 const EXAMPLES = ["Rainy late-night lo-fi", "Sunny reggae groove", "Driving 80s synthwave", "Warm acoustic folk", "Dark trap beat with 808s", "Upbeat funk with slap bass"];
@@ -14,8 +13,8 @@ const ROLE_NAMES = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Me
 const ROLE_COLORS = { drums: "#0d9488", bass: "#7c3aed", chords: "#ca8a04", melody: "#0284c7" } as const;
 
 /** A small picture of a part's notes across the sketch's bars. */
-function NotesPicture({ part }: { part: Sketch["parts"][number] }) {
-  const beats = SKETCH_BARS * 4;
+function NotesPicture({ part, beatsPerBar }: { part: Sketch["parts"][number]; beatsPerBar: number }) {
+  const beats = SKETCH_BARS * beatsPerBar;
   const pitches = part.notes.map((note) => note.pitch);
   const low = Math.min(...pitches);
   const high = Math.max(...pitches);
@@ -23,7 +22,7 @@ function NotesPicture({ part }: { part: Sketch["parts"][number] }) {
   return (
     <svg viewBox={`0 0 ${beats * 8} 40`} preserveAspectRatio="none" className="h-10 w-full rounded-lg bg-slate-50" aria-hidden="true">
       {Array.from({ length: SKETCH_BARS - 1 }, (_, bar) => (
-        <line key={bar} x1={(bar + 1) * 32} x2={(bar + 1) * 32} y1={0} y2={40} stroke="#e2e8f0" strokeWidth={0.5} />
+        <line key={bar} x1={(bar + 1) * beatsPerBar * 8} x2={(bar + 1) * beatsPerBar * 8} y1={0} y2={40} stroke="#e2e8f0" strokeWidth={0.5} />
       ))}
       {part.notes.map((note, index) => (
         <rect key={index} x={note.start * 8} y={36 - ((note.pitch - low + 0.5) / span) * 32 - 1.5} width={Math.max(1.5, note.length * 8 - 0.6)} height={3} rx={1} fill={ROLE_COLORS[part.role]} />
@@ -32,20 +31,16 @@ function NotesPicture({ part }: { part: Sketch["parts"][number] }) {
   );
 }
 
-/** Renders the sketch with the studio's own instruments, mixed to one buffer. */
-async function renderSketch(sketch: Sketch, ctx: AudioContext) {
-  await Promise.all(sketch.parts.map((part) => sampleSetOf(part.instrument)).filter((set): set is string => Boolean(set)).map(loadSampleSet));
-  const seconds = (SKETCH_BARS * 4 * 60) / sketch.plan.tempo;
-  const length = Math.ceil(seconds * SYNTH_RATE);
-  const mix = new Float32Array(length);
-  for (const part of sketch.parts) {
-    const data = renderMidi({ instrument: part.instrument, notes: part.notes }, sketch.plan.tempo, seconds);
-    for (let i = 0; i < length; i += 1) mix[i] += data[i] * 0.8;
-  }
-  for (let i = 0; i < length; i += 1) if (mix[i] > 0.9 || mix[i] < -0.9) mix[i] = Math.tanh(mix[i]);
-  const buffer = ctx.createBuffer(1, length, SYNTH_RATE);
-  buffer.copyToChannel(mix, 0);
-  return buffer;
+/**
+ * Renders the sketch exactly as the studio would play it: the same instruments, each part's sound
+ * preset, level and pan, and the master bus. Returns the audio and the length of one pass.
+ */
+async function renderSketch(sketch: Sketch) {
+  const project = projectFromSketch(sketch);
+  const engine = new TimelineEngine();
+  await engine.loadInstruments(project);
+  const seconds = (SKETCH_BARS * (sketch.plan.beatsPerBar ?? 4) * 60) / sketch.plan.tempo;
+  return { buffer: await engine.renderMix(project), seconds };
 }
 
 export default function TrySketch() {
@@ -58,7 +53,7 @@ export default function TrySketch() {
   const [playing, setPlaying] = useState(false);
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
-  const bufferRef = useRef<AudioBuffer | null>(null);
+  const bufferRef = useRef<{ buffer: AudioBuffer; seconds: number } | null>(null);
 
   useEffect(() => {
     if (!busy) return;
@@ -84,10 +79,11 @@ export default function TrySketch() {
     const ctx = ctxRef.current ?? new AudioContext();
     ctxRef.current = ctx;
     if (ctx.state === "suspended") await ctx.resume();
-    if (!bufferRef.current) bufferRef.current = await renderSketch(target, ctx);
+    if (!bufferRef.current) bufferRef.current = await renderSketch(target);
     const source = ctx.createBufferSource();
-    source.buffer = bufferRef.current;
+    source.buffer = bufferRef.current.buffer;
     source.loop = true;
+    source.loopEnd = Math.min(bufferRef.current.seconds, bufferRef.current.buffer.duration);
     source.connect(ctx.destination);
     source.start();
     sourceRef.current = source;
@@ -164,7 +160,7 @@ export default function TrySketch() {
             <div>
               <h2 className="text-xl font-semibold text-slate-950">{sketch.plan.title}</h2>
               <p className="mt-1 text-sm text-slate-600">
-                {sketch.plan.key} · {sketch.plan.tempo} BPM · {sketch.plan.chords.join(" ")}
+                {sketch.plan.key} · {sketch.plan.tempo} BPM{sketch.plan.beatsPerBar === 3 ? " · 3/4" : ""} · {sketch.plan.chords.join(" ")}
               </p>
             </div>
             <button type="button" onClick={() => (playing ? stop() : void play())} className="rounded-full border border-teal-200 bg-white px-5 py-2.5 text-sm font-medium text-teal-900 hover:bg-teal-50">
@@ -179,7 +175,7 @@ export default function TrySketch() {
                   <span className="font-medium text-slate-900">{ROLE_NAMES[part.role]}</span>
                   <span className="block truncate text-xs text-slate-500">{getInstrument(part.instrument).label}{isDrumKit(part.instrument) ? "" : ` · ${part.notes.length} notes`}</span>
                 </span>
-                <NotesPicture part={part} />
+                <NotesPicture part={part} beatsPerBar={sketch.plan.beatsPerBar ?? 4} />
               </li>
             ))}
           </ul>

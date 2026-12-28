@@ -5,6 +5,7 @@
  */
 import { DRUM_NAMES, getInstrument, INSTRUMENT_DEFS, isDrumKit, isInstrument } from "./instruments";
 import type { InstrumentId, Note } from "./model";
+import { humanize } from "./humanize";
 import { fillChordVoicings, fitToKey, parseKey, ROLE_ORDER, type Role } from "./theory";
 
 export const MAX_BARS = 16;
@@ -180,13 +181,15 @@ export function buildPartMessages(request: PartRequest, variant = 0) {
       ? `This is a drum part for a ${wordsFor(request.instrument)}. Use only these General MIDI drum numbers as pitch: ${Object.entries(DRUM_MAP).map(([n, name]) => `${n}=${name}`).join(", ")}. Drum lengths can be 0.25.`
       : `Instrument: ${wordsFor(request.instrument)}. Write idiomatically for it (for example, voicings and phrasing a real player would use). Keep pitches between ${rangeOf(request.instrument)[0]} and ${rangeOf(request.instrument)[1]} (MIDI numbers, 60 = middle C).`;
   const system = [
-    "You are a session musician writing one MIDI part for a song in a music editor.",
+    "You are a top session musician writing one MIDI part for a professionally produced record (think of the players on modern pop, country and singer-songwriter albums), in a music editor.",
     "Return JSON with `notes` and a one-sentence `summary` of what you wrote (mention the key or groove you used).",
     `Times are in beats: beat 0 is the first beat of the part, the part is ${request.bars} bars of ${request.beatsPerBar} beats (${totalBeats} beats in total), so every note must start at or after 0 and end by ${totalBeats}.`,
     "`length` is in beats; `velocity` is 1-127 (use dynamics: accents around 100-120, ghost notes 40-70).",
     instrumentLine,
     "Follow the key and chords when given: on each bar, favour chord tones on strong beats. Fit the rhythm to the other parts when they are listed (for example, a bass that locks to the kick).",
     "Make it musical and idiomatic for the style asked for, with some variation between bars, not a single repeated note. Keep it playable.",
+    "Play like a professional, not a demo: build the part from a short motif and develop it; leave space; use dynamics across the phrase. Drums: a groove with kick and snare plus a hi-hat or ride pattern with accents and soft ghost notes, and a fill into the last bar. Bass: lock to the kick, roots on downbeats with passing and approach notes. Chords: full, smooth voicings (inversions that move little between chords, sometimes with added 9ths or sus notes) in a rhythm that suits the groove, not just whole notes. Lead: a singable phrase with a clear shape, call and answer between bars.",
+    request.beatsPerBar === 3 ? "The song is in 3/4: think in a waltz feel (a strong first beat, lighter second and third beats), not in 4/4." : "",
     request.role === "chords" || (!isDrums && /\b(chords?|comping|pad|strum)/i.test(request.prompt))
       ? "This part plays chords: sound each chord as 3 or 4 notes that start together (a voicing), never as single notes."
       : "",
@@ -213,7 +216,7 @@ export function buildPartMessages(request: PartRequest, variant = 0) {
  * Checks the model's notes: in range for the instrument, inside the part, rounded to the grid,
  * sorted, without exact duplicates. Anything unusable is dropped, never guessed.
  */
-export function sanitizeNotes(raw: unknown, request: PartRequest): Note[] {
+export function sanitizeNotes(raw: unknown, request: PartRequest, snap = true): Note[] {
   if (!Array.isArray(raw)) return [];
   const instrument = request.instrument === AUTO ? "piano" : request.instrument;
   const totalBeats = request.bars * request.beatsPerBar;
@@ -238,10 +241,10 @@ export function sanitizeNotes(raw: unknown, request: PartRequest): Note[] {
       while (pitch > range[1]) pitch -= 12;
       if (pitch < range[0]) continue;
     }
-    const start = Math.round(n.start / GRID) * GRID;
+    const start = snap ? Math.round(n.start / GRID) * GRID : n.start;
     if (start < 0 || start >= totalBeats) continue;
     const rawLength = typeof n.length === "number" && Number.isFinite(n.length) ? n.length : 0.25;
-    const length = Math.min(totalBeats - start, Math.max(GRID * 3, Math.round(rawLength / GRID) * GRID));
+    const length = Math.min(totalBeats - start, Math.max(GRID * 3, snap ? Math.round(rawLength / GRID) * GRID : rawLength));
     const velocity = Math.round(clampNumber(n.velocity, 1, 127, 100));
     const key = `${pitch}@${start}`;
     if (seen.has(key)) continue;
@@ -274,6 +277,10 @@ export function parseModelAnswer(text: string, request: PartRequest): PartResult
   let notes = sanitizeNotes(data.notes, { ...request, instrument });
   // A chord part that came back as single notes gets its chords filled in.
   if (request.role === "chords" && !isDrumKit(instrument)) notes = fillChordVoicings(notes, request.chords, request.beatsPerBar, rangeOf(instrument));
+  // The model writes on the grid; a player does not. Seeded from the notes, so an answer always comes out the same.
+  const seed = notes.reduce((sum, note) => (sum * 31 + note.pitch * 7 + Math.round(note.start * 48)) >>> 0, 17);
+  const totalBeats = request.bars * request.beatsPerBar;
+  notes = humanize(notes, { tempo: request.tempo, beatsPerBar: request.beatsPerBar, drums: isDrumKit(instrument), seed }).filter((note) => note.start < totalBeats);
   return { instrument, notes, summary: cleanText(data.summary, 300) };
 }
 
@@ -281,10 +288,12 @@ export function parseModelAnswer(text: string, request: PartRequest): PartResult
 
 export const SKETCH_BARS = 8;
 
-export type PlanRequest = { prompt: string; beatsPerBar: number; bars: number; tempo: number; tempoLocked: boolean; key?: string; chords?: string[] };
+export type PlanRequest = { prompt: string; beatsPerBar: number; bars: number; tempo: number; tempoLocked: boolean; key?: string; chords?: string[]; /** When false the plan may choose 3/4 or 4/4. */ meterLocked?: boolean };
 export type SongPlan = {
   title: string;
   tempo: number;
+  /** 3 (a waltz feel) or 4; the project's own when its meter was fixed. */
+  beatsPerBar: number;
   key: string;
   chords: string[];
   feel: string;
@@ -306,6 +315,7 @@ export function parsePlanRequest(body: unknown): { ok: true; request: PlanReques
       bars: Math.round(clampNumber(raw.bars, 4, MAX_BARS, SKETCH_BARS)),
       tempo: Math.round(clampNumber(raw.tempo, 40, 240, 120)),
       tempoLocked: raw.tempoLocked === true,
+      meterLocked: raw.meterLocked !== false,
       key: cleanText(raw.key, 40) || undefined,
       chords: Array.isArray(raw.chords) ? raw.chords.map((chord) => cleanText(chord, 12)).filter(Boolean).slice(0, MAX_BARS) : undefined,
     },
@@ -315,10 +325,11 @@ export function parsePlanRequest(body: unknown): { ok: true; request: PlanReques
 export const PLAN_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "tempo", "key", "chords", "feel", "parts"],
+  required: ["title", "tempo", "beatsPerBar", "key", "chords", "feel", "parts"],
   properties: {
     title: { type: "string" },
     tempo: { type: "integer" },
+    beatsPerBar: { type: "integer", enum: [3, 4] },
     key: { type: "string" },
     chords: { type: "array", items: { type: "string" } },
     feel: { type: "string" },
@@ -340,10 +351,11 @@ export const PLAN_SCHEMA = {
 
 export function buildPlanMessages(request: PlanRequest) {
   const system = [
-    "You are a producer planning a short song sketch that a music editor will then write part by part.",
-    `Plan ${request.bars} bars of ${request.beatsPerBar}/4. Return JSON with: a short \`title\`; \`tempo\` in BPM; \`key\` such as "A minor"; \`chords\`, exactly ${request.bars} chord names, one per bar (simple names such as Am, Fmaj7, G/B); \`feel\`, one sentence on the style and groove; and \`parts\`, exactly four, in this order: drums, bass, chords, melody.`,
+    "You are a professional record producer planning a short song sketch that a music editor will then write part by part. Think like a producer making a finished record, not a demo: choose the instruments, groove and register so the parts sit together the way they would on a professional album in that style.",
+    `Plan ${request.bars} bars. Return JSON with: a short \`title\`; \`tempo\` in BPM; \`beatsPerBar\`, ${request.meterLocked === false ? "3 for a waltz or 6/8-style lilt, else 4" : `${request.beatsPerBar} (the project's time signature is fixed)`}; \`key\` such as "A minor"; \`chords\`, exactly ${request.bars} chord names, one per bar (simple names such as Am, Fmaj7, G/B); \`feel\`, one sentence on the style and groove; and \`parts\`, exactly four, in this order: drums, bass, chords, melody.`,
     "For each part give its `role`, the `instrument` id that best suits the style, and a `description`: one or two sentences a session player could follow (rhythm, register, energy).",
-    `Instrument ids: ${instrumentMenu()}. Drums must use a drum kit; bass a bass instrument.`,
+    `Instrument ids: ${instrumentMenu()}. Drums must use a drum kit; bass a bass instrument. Prefer the real recorded instruments (ids starting with "r", such as rpiano, rdrums, rupright, rstrings) for acoustic styles: they sound like a record; use synths when the style is electronic.`,
+    "If the request names a song or an artist, write an ORIGINAL song in that style: capture its genre, tempo, time feel, instrumentation, production and mood, but never copy its melody, lyrics, title or exact chord progression. Say in `feel` which style elements you are using.",
     request.tempoLocked ? `The tempo is fixed at ${request.tempo} BPM: return exactly that.` : "",
     request.key ? `The project already has music in ${request.key}${request.chords?.length ? ` over the chords ${request.chords.join(" | ")}` : ""}: use that key${request.chords?.length ? " and those chords" : ""}.` : "",
   ]
@@ -372,6 +384,7 @@ export function parsePlan(text: string, request: PlanRequest): SongPlan | null {
   return {
     title: cleanText(data.title, 60) || "Untitled sketch",
     tempo: request.tempoLocked ? request.tempo : Math.round(clampNumber(data.tempo, 60, 180, request.tempo)),
+    beatsPerBar: request.meterLocked === false ? (data.beatsPerBar === 3 ? 3 : 4) : request.beatsPerBar,
     key: cleanText(data.key, 40) || "C major",
     chords: chords.length ? Array.from({ length: request.bars }, (_, index) => chords[index % chords.length]) : [],
     feel: cleanText(data.feel, 300),
@@ -437,6 +450,7 @@ export function buildArrangeMessages(request: ArrangeRequest) {
     request.vocals
       ? "Also write original lyrics in `lyrics`: `verse1`, `verse2`, `chorus` and `bridge`, four short singable lines each (one line per two bars). Fit the song's mood and title, use plain words, avoid cliches, and never quote existing songs."
       : "The song is instrumental: no vocals or lyrics.",
+    "If the title or feel mentions an existing song or artist, the song is only in that style: write original chords and words, never theirs.",
   ].join("\n");
   const user = [`Title: ${plan.title}.`, `Feel: ${plan.feel || "not given"}.`, `Key: ${plan.key}. Tempo: ${plan.tempo} BPM, ${request.beatsPerBar} beats per bar.`, `Verse chords: ${plan.chords.join(" | ") || "not given"}.`].join("\n");
   return [

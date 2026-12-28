@@ -9,7 +9,7 @@
  * sample carries an AudioContext frame number. The take is then placed on the timeline using that
  * clock minus the round-trip latency (output + input + a user offset), which differs per device.
  */
-import { connectEffect, effectTail } from "./effects";
+import { connectEffect, connectMaster, effectTail } from "./effects";
 import { isDrumKit, sampleSetOf } from "./instruments";
 import { renderKey } from "./midi";
 import { beatLength, projectLength, audibleTrackIds, type Clip, type InstrumentId, type Project } from "./model";
@@ -114,7 +114,7 @@ export class TimelineEngine {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: "interactive" });
       this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
+      this.master.connect(connectMaster(this.ctx, this.ctx.destination));
     }
     if (this.ctx.state === "suspended") await this.ctx.resume();
     return this.ctx;
@@ -267,7 +267,7 @@ export class TimelineEngine {
     const length = projectLength(project) + effectTail(project.tracks.map((track) => track.effect));
     const offline = new OfflineAudioContext(2, Math.max(1, Math.ceil(length * sampleRate)), sampleRate);
     const master = offline.createGain();
-    master.connect(offline.destination);
+    master.connect(connectMaster(offline, offline.destination));
     const audible = audibleTrackIds(project);
     const nodes = new Map<string, GainNode>();
     for (const track of project.tracks) {

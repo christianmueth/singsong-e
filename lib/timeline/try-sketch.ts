@@ -7,6 +7,7 @@ import { SKETCH_BARS, sanitizeNotes } from "./generate";
 import { isInstrument } from "./instruments";
 import { createMidiClip, instrumentLabel } from "./midi";
 import { addClip, barLength, createProject, setTempo, updateTrack, type InstrumentId, type Note, type Project, type SketchInfo } from "./model";
+import { ROLE_MIX } from "./production";
 import { ROLE_ORDER, type Role } from "./theory";
 
 export const TRY_STORAGE_KEY = "singsong-try-sketch";
@@ -30,28 +31,30 @@ export function parseTrySketch(value: unknown): TrySketch | null {
   const tempo = Number(plan.tempo);
   const chords = Array.isArray(plan.chords) ? plan.chords.filter((chord): chord is string => typeof chord === "string").slice(0, SKETCH_BARS).map((chord) => chord.slice(0, 12)) : [];
   if (!Number.isFinite(tempo) || tempo < 40 || tempo > 240) return null;
+  const beatsPerBar = plan.beatsPerBar === 3 ? 3 : 4;
   const parts: TrySketch["parts"] = [];
   for (const item of raw.parts as Record<string, unknown>[]) {
     const role = item?.role as Role;
     if (!ROLE_ORDER.includes(role) || !isInstrument(item.instrument) || parts.some((part) => part.role === role)) continue;
-    const notes = sanitizeNotes(item.notes, { prompt: "", instrument: item.instrument, tempo, beatsPerBar: 4, bars: SKETCH_BARS });
+    // Kept off the grid: the notes were already humanized (played feel) on the server.
+    const notes = sanitizeNotes(item.notes, { prompt: "", instrument: item.instrument, tempo, beatsPerBar, bars: SKETCH_BARS }, false);
     if (notes.length) parts.push({ role, instrument: item.instrument, notes });
   }
   if (!parts.length) return null;
   parts.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
-  return { plan: { title: text(plan.title, 80) || "My sketch", tempo: Math.round(tempo), key: text(plan.key, 24), chords, feel: text(plan.feel, 300) }, parts };
+  return { plan: { title: text(plan.title, 80) || "My sketch", tempo: Math.round(tempo), beatsPerBar, key: text(plan.key, 24), chords, feel: text(plan.feel, 300) }, parts };
 }
 
 /** A new project holding the sketch: one track per part, ready for "Make it a full song". */
 export function projectFromSketch(sketch: TrySketch): Project {
-  let project = setTempo(createProject(), sketch.plan.tempo);
+  let project = setTempo({ ...createProject(), beatsPerBar: sketch.plan.beatsPerBar ?? 4 }, sketch.plan.tempo);
   const duration = SKETCH_BARS * barLength(project);
   const parts: SketchInfo["parts"] = [];
   const clipIds: string[] = [];
   sketch.parts.forEach((part, index) => {
     const trackId = project.tracks[index].id;
     const clip = { ...createMidiClip(trackId, 0, duration, part.instrument), name: `${instrumentLabel(part.instrument)} (AI)`, midi: { instrument: part.instrument, notes: part.notes } };
-    project = updateTrack(addClip(project, clip), trackId, { name: ROLE_NAMES[part.role] });
+    project = updateTrack(addClip(project, clip), trackId, { name: ROLE_NAMES[part.role], ...ROLE_MIX[part.role] });
     parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
     clipIds.push(clip.id);
   });

@@ -140,6 +140,7 @@ const RECORDED: { id: string; label: string; category: Category; words: string; 
   { id: "rupright", label: "Upright bass (recorded)", category: "Bass", words: "recorded plucked upright (double) bass", set: "rupright", fallback: "upright", level: 1.05 },
   { id: "rebass", label: "Electric bass (recorded)", category: "Bass", words: "recorded electric bass guitar", set: "rebass", fallback: "fingerbass", level: 0.8 },
   { id: "rharp", label: "Harp (recorded)", category: "Guitar & plucked", words: "recorded concert harp", set: "rharp", fallback: "harp", level: 1.05 },
+  { id: "rstrings", label: "String section (recorded)", category: "Orchestral", words: "recorded string section (cellos and violins), lush and sustained", set: "rstrings", fallback: "strings", level: 0.8 },
   { id: "rcello", label: "Cello (recorded)", category: "Orchestral", words: "recorded solo cello", set: "rcello", fallback: "cello", level: 0.95 },
   { id: "rsax", label: "Tenor sax (recorded)", category: "Orchestral", words: "recorded tenor saxophone", set: "rsax", fallback: "sax", level: 0.7 },
   { id: "rdrums", label: "Acoustic kit (recorded)", category: "Drums", words: "recorded acoustic drum kit and percussion", set: "rdrums", fallback: "drums", level: 1.5 },

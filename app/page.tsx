@@ -33,7 +33,7 @@ const STUDIO_TOOLS = [
   {
     title: "A multitrack timeline",
     icon: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
-    text: "Up to 16 tracks of audio and notes. Record, import, cut, loop and mix, write parts for 70 instruments (12 of them real recordings), add warm or spacious sound, and export a WAV.",
+    text: "Up to 16 tracks of audio and notes. Record, import, cut, loop and mix, write parts for 71 instruments (13 of them real recordings), add warm or spacious sound, and export a WAV.",
   },
   {
     title: "Stems and notes from your audio",

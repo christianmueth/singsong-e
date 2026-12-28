@@ -94,7 +94,8 @@ export function fitToKey(notes: Note[], key: Key | null, chords: string[] | unde
  * Sixteenth-note parts swing their off-beat sixteenths instead.
  */
 export function applySwing(notes: Note[], amount = 0.6): Note[] {
-  const onGrid = (value: number, step: number) => Math.abs(value / step - Math.round(value / step)) < 1e-3;
+  // Played (humanized) parts sit a few milliseconds off the grid, so "on the grid" allows a little.
+  const onGrid = (value: number, step: number) => Math.abs(value / step - Math.round(value / step)) * step < 0.04;
   const sixteenths = notes.some((note) => onGrid(note.start, 0.25) && !onGrid(note.start, 0.5));
   const step = sixteenths ? 0.25 : 0.5;
   const shift = (step * 2 * (2 / 3) - step) * amount;

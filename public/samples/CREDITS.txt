@@ -47,3 +47,7 @@ rdrums: VCSL percussion
   License: CC0 1.0
 
 Cello samples: CC-BY 3.0, by flcellogrl (https://freesound.org/people/flcellogrl/), via https://github.com/nbrosowsky/tonejs-instruments.
+
+rstrings: VSCO 2 Community Edition, Cello Section and Violin Section (sustain vibrato)
+  Source: https://github.com/sgossner/VSCO-2-CE
+  License: CC0 1.0

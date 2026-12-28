@@ -161,3 +161,36 @@ export function connectEffect(ctx: BaseAudioContext, id: string | undefined, inp
   out.connect(output);
   return made;
 }
+
+/**
+ * The master bus every mix goes through, live and in export: a rumble filter, a gentle "glue"
+ * compressor that makes the parts sit together, and a limiter that catches peaks so a loud chorus
+ * never clips. Returns the input node to connect tracks to.
+ */
+export function connectMaster(ctx: BaseAudioContext, output: AudioNode): AudioNode {
+  const input = ctx.createGain();
+  const rumble = ctx.createBiquadFilter();
+  rumble.type = "highpass";
+  rumble.frequency.value = 28;
+  rumble.Q.value = 0.7;
+  const glue = ctx.createDynamicsCompressor();
+  glue.threshold.value = -16;
+  glue.knee.value = 10;
+  glue.ratio.value = 2;
+  glue.attack.value = 0.025;
+  glue.release.value = 0.3;
+  // The browser adds make-up gain to a compressor; this brings the level back before the limiter.
+  const trim = ctx.createGain();
+  trim.gain.value = 0.62;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -3;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.12;
+  const ceiling = ctx.createGain();
+  // Peaks land just under full scale (about -1 dB), as on a mastered record.
+  ceiling.gain.value = 0.88;
+  input.connect(rumble).connect(glue).connect(trim).connect(limiter).connect(ceiling).connect(output);
+  return input;
+}
