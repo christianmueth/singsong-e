@@ -7,6 +7,7 @@ import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
 import SongPanel, { type SketchStep } from "@/components/timeline/SongPanel";
 import LyricsPanel from "@/components/timeline/LyricsPanel";
+import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
 import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
 import PianoRoll from "@/components/timeline/PianoRoll";
 import { AUTO, SKETCH_BARS, type Arrangement, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
@@ -60,6 +61,19 @@ type Drag =
  * SingSong-E's multitrack timeline (beta): eight tracks of audio with cut, trim, fades, loop,
  * snap to beat, unlimited undo, microphone recording with a metronome, a mixer and WAV export.
  */
+/** Tempo and first downbeat of an audio buffer, from its first 45 seconds mixed to mono at 11 kHz. */
+async function findTempo(buffer: AudioBuffer, beatsPerBar: number) {
+  const rate = 11025;
+  const seconds = Math.min(45, buffer.duration);
+  const offline = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate);
+  const source = offline.createBufferSource();
+  source.buffer = buffer;
+  source.connect(offline.destination);
+  source.start(0, 0, seconds);
+  const rendered = await offline.startRendering();
+  return detectTempo(rendered.getChannelData(0), rate, beatsPerBar);
+}
+
 const ROLE_NAMES: Record<Role, string> = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" };
 
 const REVISIONS: Record<Exclude<Change, "swing" | "lastTwo">, { label: string; instruction: string }> = {
@@ -946,22 +960,43 @@ export default function TimelineEditor() {
         let current = projectRef.current;
         const start = at ?? engine.position();
         let trackIndex = Math.max(0, current.tracks.findIndex((track) => track.id === (trackId ?? current.clips.find((clip) => clip.id === selectedId)?.trackId ?? current.tracks[0].id)));
-        for (const file of list) {
+        const emptyProject = current.clips.length === 0;
+        let tempoNote: { bpm: number; name: string; applied: boolean } | null = null;
+        for (const [index, file] of list.entries()) {
           const buffer = await engine.decode(await file.arrayBuffer());
           const bufferId = registerBuffer(buffer);
           const track = current.tracks[Math.min(trackIndex, current.tracks.length - 1)];
-          current = addClip(current, { id: newId("clip"), trackId: track.id, bufferId, name: file.name.replace(/\.[^.]+$/, ""), start: snapTime(current, start), offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
+          const name = file.name.replace(/\.[^.]+$/, "");
+          let clipStart = snapTime(current, start);
+          // The first song imported: find its tempo and beats, so the grid can follow it.
+          if (index === 0 && buffer.duration >= 6) {
+            setBusy("Finding the tempo…");
+            const found = await findTempo(buffer, current.beatsPerBar).catch(() => null);
+            if (found && found.confidence >= 0.4) {
+              if (emptyProject) {
+                current = setTempo(current, found.bpm);
+                clipStart = alignedStart(found.firstDownbeat, barLength(current), Math.floor(start / barLength(current) + 1e-6) * barLength(current));
+                tempoNote = { bpm: found.bpm, name, applied: true };
+              } else if (Math.abs(found.bpm - current.tempo) > 1) tempoNote = { bpm: found.bpm, name, applied: false };
+            }
+          }
+          current = addClip(current, { id: newId("clip"), trackId: track.id, bufferId, name, start: clipStart, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
           trackIndex += 1;
         }
         const next = current;
         setHistory((value) => commit(value, next));
+        if (tempoNote?.applied) toast.success(`Tempo set to ${tempoNote.bpm} BPM to match "${tempoNote.name}", and its first downbeat lined up with a bar line. Press Undo to put it back.`);
+        else if (tempoNote) {
+          const bpm = tempoNote.bpm;
+          toast(`"${tempoNote.name}" sounds like ${bpm} BPM; the project is at ${next.tempo}.`, { action: { label: `Use ${bpm} BPM`, onClick: () => apply((value) => setTempo(value, bpm)) } });
+        }
       } catch {
         toast.error("That file couldn't be read as audio.");
       } finally {
         setBusy(null);
       }
     },
-    [engine, registerBuffer, selectedId, wake],
+    [apply, engine, registerBuffer, selectedId, wake],
   );
 
   const loadDemo = useCallback(async () => {
