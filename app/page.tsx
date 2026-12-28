@@ -24,6 +24,24 @@ const STRUCTURED_DATA = {
   ],
 };
 
+const STUDIO_TOOLS = [
+  {
+    title: "Start a song with AI",
+    icon: "M12 3v12m0 0a3 3 0 1 1-3-3m3 3V7l6-2v8m0 0a3 3 0 1 1-3-3",
+    text: "Describe it in a few words and the AI writes drums, bass, chords and a melody that play together, then grows them into a full song with verses, choruses and a bridge, with lyrics and a vocal melody if you want them.",
+  },
+  {
+    title: "A multitrack timeline",
+    icon: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
+    text: "Up to 16 tracks of audio and notes. Record, import, cut, loop and mix, write parts for 70 instruments (12 of them real recordings), add warm or spacious sound, and export a WAV.",
+  },
+  {
+    title: "Stems and notes from your audio",
+    icon: "M4 7h10M4 12h16M4 17h7M17 4v6M14 14v6",
+    text: "Split a song into vocals, drums and bass, turn humming or a vocal into notes, and match the tempo of what you import. It runs on your computer, so your music isn't uploaded.",
+  },
+];
+
 const HOME_FAQ: FaqItem[] = [
   {
     question: "What is SingSong-E?",
@@ -36,6 +54,14 @@ const HOME_FAQ: FaqItem[] = [
   {
     question: "Can it make audio?",
     answer: "Yes. It can generate demo audio from your draft, from a 12-second teaser to a 56-second cinematic cut, and try variations. The demo loads straight into the audio editor.",
+  },
+  {
+    question: "Can the AI write music, not just lyrics?",
+    answer: "Yes. In the studio timeline, Start a song writes drums, bass, chords and a melody from a few words, and Generate a part adds one part that fits the key, chords and tempo of what you already have. Everything it writes is notes you can change. You can try a sketch without an account at singsong-e.com/try.",
+  },
+  {
+    question: "Can I split a song into stems?",
+    answer: "Yes. Select a clip in the timeline and press Split into stems to pull out the vocals, drums and bass onto their own tracks. The AI model runs in your browser, so your music stays on your computer.",
   },
   {
     question: "Can I edit my own recordings?",
@@ -72,14 +98,32 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
               <Equalizer height="h-3" /> AI music studio
             </p>
             <h1 className="text-4xl font-semibold leading-[1.08] text-white sm:text-6xl">Turn an idea into a song you can <span className="ai-mark">hear</span>.</h1>
-            <p className="max-w-xl text-base leading-7 text-teal-50/90 sm:text-lg">Describe a song. SingSong-E writes the lyrics, hook and arrangement, makes a demo, and lets you trim, fade and export the track, all on one screen.</p>
+            <p className="max-w-xl text-base leading-7 text-teal-50/90 sm:text-lg">Describe a song. SingSong-E writes the music and the lyrics, plays it back on real instruments, and lets you record, edit, mix and export it, all on one screen.</p>
             <div className="flex flex-wrap items-center justify-center gap-3 md:justify-start">
               <HomeClerkAuthControls nextTarget={nextTarget} tone="dark" />
             </div>
+            <p className="text-sm text-teal-50/80">
+              Or <Link href="/try" className="font-medium text-teal-200 underline underline-offset-4 hover:text-white">hear a song sketch first</Link>, no account needed.
+            </p>
           </div>
           <div className="relative order-1 flex justify-center md:order-2">
             <HeroRobot />
           </div>
+        </section>
+
+        <section aria-labelledby="studio-tools" className="w-full max-w-5xl">
+          <h2 id="studio-tools" className="mb-5 text-center text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">A full studio, with AI that writes music</h2>
+          <ul className="grid gap-4 md:grid-cols-3">
+            {STUDIO_TOOLS.map((tool) => (
+              <li key={tool.title} className="ai-card glow-card rounded-[1.75rem] border border-teal-100 bg-white p-6 shadow-sm">
+                <span aria-hidden="true" className="glow-card-icon flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d={tool.icon} /></svg>
+                </span>
+                <h3 className="mt-4 text-lg font-semibold text-slate-950">{tool.title}</h3>
+                <p className="mt-1.5 text-sm leading-6 text-slate-600">{tool.text}</p>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section aria-labelledby="how-it-works" className="w-full">
