@@ -8,6 +8,7 @@ const isPublicRoute = createRouteMatcher([
   "/about(.*)",
   "/pricing(.*)",
   "/support(.*)",
+  "/try(.*)",
   "/billing(.*)",
   "/label-review(.*)",
   "/how-adaptive-guidance-works(.*)",
@@ -16,6 +17,8 @@ const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/api/stripe/webhook(.*)",
+  // The public "try it" sketch, limited per visitor and per day in the route.
+  "/api/try(.*)",
   "/api/label-review(.*)",
   "/api/workspace/presentation-plan(.*)",
   "/api/workspace/whiteboard-assist(.*)",

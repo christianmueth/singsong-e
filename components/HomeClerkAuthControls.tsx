@@ -11,7 +11,20 @@ const SECONDARY = "rounded-full border border-teal-200 bg-white px-6 py-3 text-s
 const PRIMARY_DARK = "rounded-full border border-teal-200 bg-teal-300 px-6 py-3 text-sm font-semibold text-slate-950 hover:bg-teal-200";
 const SECONDARY_DARK = "rounded-full border border-white/30 bg-white/5 px-6 py-3 text-sm font-medium text-white hover:bg-white/10";
 
-export default function HomeClerkAuthControls({ nextTarget, startLabel = "Start creating for free", tone = "light" }: { nextTarget: string; startLabel?: string; tone?: "light" | "dark" }) {
+export default function HomeClerkAuthControls({
+  nextTarget,
+  startLabel = "Start creating for free",
+  tone = "light",
+  openHref = STUDIO_HREF,
+  openLabel = "Open the studio",
+}: {
+  nextTarget: string;
+  startLabel?: string;
+  tone?: "light" | "dark";
+  /** Where the button goes for someone already signed in. */
+  openHref?: string;
+  openLabel?: string;
+}) {
   const PRIMARY_CLASS = tone === "dark" ? PRIMARY_DARK : PRIMARY;
   const SECONDARY_CLASS = tone === "dark" ? SECONDARY_DARK : SECONDARY;
   if (!hasClerkEnv) {
@@ -31,7 +44,7 @@ export default function HomeClerkAuthControls({ nextTarget, startLabel = "Start 
 
       <SignedIn>
         {/* Full page load so the server sees a freshly synced session. */}
-        <a href={STUDIO_HREF} className={PRIMARY_CLASS}>Open the studio</a>
+        <a href={openHref} className={PRIMARY_CLASS}>{openLabel}</a>
       </SignedIn>
     </>
   );

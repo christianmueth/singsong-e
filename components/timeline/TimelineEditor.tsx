@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
 import { EFFECTS } from "@/lib/timeline/effects";
+import { projectFromSketch, takeTrySketch, type TrySketch } from "@/lib/timeline/try-sketch";
 import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
@@ -352,6 +353,19 @@ export default function TimelineEditor() {
     }
   }, []);
 
+  /** Opens a sketch made on the try page as a new project, ready to grow into a full song. */
+  const openTrySketch = useCallback(
+    async (sketch: TrySketch) => {
+      await startFresh(sketch.plan.title);
+      const project = projectFromSketch(sketch);
+      projectRef.current = project;
+      setHistory(historyOf(project));
+      engine.seek(project, 0);
+      setSongOpen(true);
+      toast.success(`"${sketch.plan.title}" from the try page is open as a new project. Press play, or make it a full song.`, { duration: 10000 });
+    },
+    [engine, startFresh],
+  );
   // Open the last project on arrival, or start a new one.
   useEffect(() => {
     if (!storageAvailable()) {
@@ -374,7 +388,12 @@ export default function TimelineEditor() {
       } catch {
         setSaveState("off");
       } finally {
-        if (!cancelled) setReady(true);
+        if (!cancelled) {
+          setReady(true);
+          // A sketch made on the try page before signing in opens as a new project of its own.
+          const pending = takeTrySketch();
+          if (pending) void openTrySketch(pending);
+        }
       }
     })();
     void requestPersistence();
