@@ -22,12 +22,14 @@ type Props = {
   sketch?: SketchInfo;
   /** Grows the sketch into a full song, instrumental or with lyrics and a vocal melody. */
   onFullSong: (vocals: boolean, onStep: (text: string) => void) => Promise<{ bars: number; skipped: string[]; lyrics: string }>;
+  /** Sends the full song to the open-source music model for finished audio; absent when the server has no model set up. */
+  onProduce?: (onStep: (text: string) => void) => Promise<{ seconds: number }>;
   onPlay: () => void;
   onClose: () => void;
 };
 
 /** "Start a song": one sentence in, an editable 8-bar sketch with drums, bass, chords and melody out. */
-export default function SongPanel({ onStart, sketch, onFullSong, onPlay, onClose }: Props) {
+export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPlay, onClose }: Props) {
   const [prompt, setPrompt] = useState("");
   const [step, setStep] = useState<SketchStep | null>(null);
   const [result, setResult] = useState<{ plan: SongPlan; skipped: string[] } | null>(null);
@@ -36,7 +38,23 @@ export default function SongPanel({ onStart, sketch, onFullSong, onPlay, onClose
   const [length, setLength] = useState<"sketch" | "full">("sketch");
   const [songStep, setSongStep] = useState<string | null>(null);
   const [songDone, setSongDone] = useState<{ bars: number; skipped: string[]; vocals: boolean } | null>(null);
-  const busy = step !== null || songStep !== null;
+  const [produceStep, setProduceStep] = useState<string | null>(null);
+  const [produced, setProduced] = useState<number | null>(null);
+  const busy = step !== null || songStep !== null || produceStep !== null;
+
+  const produce = async () => {
+    if (!onProduce) return;
+    setError("");
+    setProduced(null);
+    setProduceStep("Starting");
+    try {
+      setProduced((await onProduce(setProduceStep)).seconds);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The song couldn't be produced.");
+    } finally {
+      setProduceStep(null);
+    }
+  };
 
   const fullSong = async () => {
     setError("");
@@ -199,6 +217,21 @@ export default function SongPanel({ onStart, sketch, onFullSong, onPlay, onClose
               </p>
             ) : null}
           </fieldset>
+          {sketch.full && onProduce ? (
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <p className="text-sm text-white">
+                Produce it: turn this song into finished audio{sketch.full === "vocals" ? " with a sung vocal" : ""}, made by ACE-Step, an open-source AI music model. It follows your song&apos;s style, tempo, key{sketch.full === "vocals" ? ", sections and lyrics" : " and sections"}, and plays its own performance of them. Takes a minute or two.
+              </p>
+              <button type="button" disabled={busy} onClick={() => void produce()} className="mt-2 rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
+                {produceStep ? `${produceStep}…` : produced !== null ? "Produce it again" : "Produce it"}
+              </button>
+              {produced !== null ? (
+                <p className="mt-2 text-teal-100">
+                  Done: {Math.round(produced)} seconds of finished audio on the &quot;Produced (AI)&quot; track. Your song&apos;s own tracks are muted so you hear it alone; unmute them to compare, or press Undo to remove it.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

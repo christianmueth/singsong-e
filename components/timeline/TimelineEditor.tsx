@@ -1107,6 +1107,71 @@ export default function TimelineEditor() {
     },
     [askAI, engine, writePart],
   );
+  /**
+   * "Produce it": the full song is sent to ACE-Step (an open-source AI music model) and comes back as
+   * finished audio on a new track. The song's own tracks are muted so it is heard alone; Undo removes it.
+   */
+  const produceSong = useCallback(
+    async (onStep: (text: string) => void) => {
+      const before = projectRef.current;
+      const sketch = before.sketch;
+      if (!sketch?.full) throw new Error("Make it a full song first.");
+      const vocals = sketch.full === "vocals";
+      const bar = barLength(before);
+      const start = (sketch.startBar - 1) * bar;
+      const songClips = before.clips.filter((clip) => sketch.clipIds.includes(clip.id));
+      const instruments = [...new Set(songClips.flatMap((clip) => (clip.midi && clip.midi.instrument !== "choir" ? [instrumentLabel(clip.midi.instrument).replace(/\s*\((recorded|AI)\)/g, "")] : [])))];
+      onStep("Sending the song to the music model");
+      const begin = await fetch("/api/workspace/produce", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar) }),
+      });
+      const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string } | null;
+      if (!job?.ok || !job.job) throw new Error(job?.error ?? "The music model couldn't be reached. Try again in a moment.");
+      const began = Date.now();
+      let audioUrl = "";
+      while (!audioUrl) {
+        if (Date.now() - began > 10 * 60 * 1000) throw new Error("The music model is taking too long. Try again later.");
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        const response = await fetch("/api/workspace/produce", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "status", job: job.job }) }).catch(() => null);
+        const state = (await response?.json().catch(() => null)) as { ok?: boolean; status?: string; audioUrl?: string; position?: number | null; error?: string } | null;
+        if (state && state.ok === false) throw new Error(state.error ?? "The music model stopped. Try again.");
+        if (state?.status === "failed") throw new Error("The music model couldn't produce this song. Try again.");
+        if (state?.status === "done" && state.audioUrl) audioUrl = state.audioUrl;
+        else onStep(state?.status === "queued" ? `Waiting for the music model${state.position ? ` (${state.position} ahead)` : ""}` : `Producing the song (${Math.round((Date.now() - began) / 1000)} s)`);
+      }
+      onStep("Downloading the song");
+      const download = await fetch(audioUrl).catch(() => null);
+      if (!download?.ok) throw new Error("The produced song couldn't be downloaded. Try again.");
+      await wake();
+      const buffer = await engine.decode(await download.arrayBuffer());
+      const bufferId = registerBuffer(buffer);
+      let next = withRoom(projectRef.current, (value) => value.tracks.some((track) => !value.clips.some((clip) => clip.trackId === track.id)));
+      const track = next.tracks.find((item) => !next.clips.some((clip) => clip.trackId === item.id));
+      if (!track) throw new Error(`There's no empty track for the produced song (the project has the most tracks it can, ${MAX_TRACKS}). Clear one and try again.`);
+      next = addClip(next, { id: newId("clip"), trackId: track.id, bufferId, name: `Produced: ${sketch.plan.title}`, start, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
+      next = updateTrack(next, track.id, { name: "Produced (AI)", effect: undefined, volume: 1, pan: 0, mute: false });
+      for (const trackId of new Set(songClips.map((clip) => clip.trackId))) next = updateTrack(next, trackId, { mute: true });
+      const final = next;
+      setHistory((value) => commit(value, final));
+      projectRef.current = final;
+      engine.seek(final, start);
+      return { seconds: buffer.duration };
+    },
+    [engine, registerBuffer, wake],
+  );
+  const [produceAvailable, setProduceAvailable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/workspace/produce")
+      .then((response) => response.json())
+      .then((data: { available?: boolean }) => live && setProduceAvailable(data.available === true))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const getPosition = useCallback(() => engine.position(), [engine]);
   const audition = useCallback((instrument: InstrumentId, pitch: number, velocity: number) => void engine.previewNote(instrument, pitch, velocity), [engine]);
 
@@ -1665,7 +1730,7 @@ export default function TimelineEditor() {
       ) : null}
 
       {songOpen ? (
-        <SongPanel sketch={project.sketch} onStart={startSong} onFullSong={makeFullSong} onPlay={() => void playFromBar(projectRef.current.sketch?.startBar ?? 1)} onClose={() => setSongOpen(false)} />
+        <SongPanel sketch={project.sketch} onStart={startSong} onFullSong={makeFullSong} onProduce={produceAvailable ? produceSong : undefined} onPlay={() => void playFromBar(projectRef.current.sketch?.startBar ?? 1)} onClose={() => setSongOpen(false)} />
       ) : null}
 
       {lyricsOpen ? <LyricsPanel lyrics={project.lyrics ?? ""} onChange={(text) => apply((current) => ({ ...current, lyrics: text }))} onClose={() => setLyricsOpen(false)} /> : null}
