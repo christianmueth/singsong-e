@@ -147,3 +147,41 @@ export function nextStep(present: Set<Role>): { text: string; prompt: string; ro
   const add = ROLE_WORDS[missing];
   return { text: have.length ? `You have ${list}. Add ${add}?` : `Start with ${add}?`, prompt: ROLE_PROMPTS[missing], role: missing };
 }
+
+/**
+ * Makes a chord part sound like chords. Some models write a "chord part" as one note per chord;
+ * when most of the part is single notes, each lone note gets the rest of its bar's chord stacked
+ * above it (3 or 4 notes in close position, inside the range). A part that already has chords is
+ * returned unchanged.
+ */
+export function fillChordVoicings(notes: Note[], chords: string[] | undefined, beatsPerBar: number, range: [number, number]): Note[] {
+  if (!notes.length || !chords?.length) return notes;
+  const groups = new Map<number, Note[]>();
+  for (const note of notes) {
+    const key = Math.round(note.start * 1000);
+    groups.set(key, [...(groups.get(key) ?? []), note]);
+  }
+  const stacked = [...groups.values()].filter((group) => group.length >= 3).length;
+  if (stacked >= groups.size / 2) return notes;
+  const out: Note[] = [];
+  for (const group of groups.values()) {
+    out.push(...group);
+    if (group.length >= 3) continue;
+    const tones = chordTones(chords[Math.floor(group[0].start / beatsPerBar) % chords.length]);
+    if (tones.length < 3) continue;
+    const lowest = group.reduce((low, note) => (note.pitch < low.pitch ? note : low));
+    const present = new Set(group.map((note) => pc(note.pitch)));
+    // Close position above the lowest note; if that runs past the top of the range, build down from an octave lower.
+    let anchor = lowest.pitch;
+    if (anchor + 12 > range[1]) anchor -= 12;
+    const wanted = tones.slice(0, 4).filter((tone) => !present.has(tone));
+    for (const tone of wanted) {
+      if (present.size >= 4) break;
+      const pitch = anchor + ((tone - pc(anchor) + 12) % 12 || 12);
+      if (pitch < range[0] || pitch > range[1]) continue;
+      out.push({ pitch, start: lowest.start, length: lowest.length, velocity: Math.max(1, Math.round(lowest.velocity * 0.9)) });
+      present.add(tone);
+    }
+  }
+  return out.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+}

@@ -5,7 +5,7 @@
  */
 import { DRUM_NAMES, getInstrument, INSTRUMENT_DEFS, isDrumKit, isInstrument } from "./instruments";
 import type { InstrumentId, Note } from "./model";
-import { fitToKey, parseKey, ROLE_ORDER, type Role } from "./theory";
+import { fillChordVoicings, fitToKey, parseKey, ROLE_ORDER, type Role } from "./theory";
 
 export const MAX_BARS = 16;
 const MAX_CONTEXT_NOTES = 400;
@@ -37,6 +37,8 @@ export type PartRequest = {
   fitKey?: boolean;
   /** Groups the requests of one song sketch, which count as a single action. */
   sketchId?: string;
+  /** The part's job in a song sketch; a "chords" part is made sure to play chords. */
+  role?: Role;
 };
 
 export type PartResult = { instrument: InstrumentId; notes: Note[]; summary: string };
@@ -102,6 +104,7 @@ export function parsePartRequest(body: unknown): { ok: true; request: PartReques
       versions: revise ? 1 : raw.versions === 3 ? 3 : 1,
       revise,
       fitKey: raw.fitKey === true,
+      role: ROLE_ORDER.includes(raw.role as Role) ? (raw.role as Role) : undefined,
       sketchId: typeof raw.sketchId === "string" && /^[\w-]{8,64}$/.test(raw.sketchId) ? raw.sketchId : undefined,
     },
   };
@@ -184,6 +187,9 @@ export function buildPartMessages(request: PartRequest, variant = 0) {
     instrumentLine,
     "Follow the key and chords when given: on each bar, favour chord tones on strong beats. Fit the rhythm to the other parts when they are listed (for example, a bass that locks to the kick).",
     "Make it musical and idiomatic for the style asked for, with some variation between bars, not a single repeated note. Keep it playable.",
+    request.role === "chords" || (!isDrums && /\b(chords?|comping|pad|strum)/i.test(request.prompt))
+      ? "This part plays chords: sound each chord as 3 or 4 notes that start together (a voicing), never as single notes."
+      : "",
     VERSION_HINTS[variant] ?? "",
   ]
     .filter(Boolean)
@@ -265,7 +271,9 @@ export function parseModelAnswer(text: string, request: PartRequest): PartResult
   const data = readJson(text);
   if (!data) return null;
   const instrument = request.instrument !== AUTO ? request.instrument : isInstrument(data.instrument) ? data.instrument : "piano";
-  const notes = sanitizeNotes(data.notes, { ...request, instrument });
+  let notes = sanitizeNotes(data.notes, { ...request, instrument });
+  // A chord part that came back as single notes gets its chords filled in.
+  if (request.role === "chords" && !isDrumKit(instrument)) notes = fillChordVoicings(notes, request.chords, request.beatsPerBar, rangeOf(instrument));
   return { instrument, notes, summary: cleanText(data.summary, 300) };
 }
 

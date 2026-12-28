@@ -951,6 +951,7 @@ export default function TimelineEditor() {
           chords: plan.chords,
           context: [...existing, ...written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes }))],
           sketchId,
+          role: part.role,
         });
         if (notes?.length) written.push({ role: part.role, instrument: part.instrument, notes });
         else skipped.push(part.role);
@@ -1047,6 +1048,7 @@ export default function TimelineEditor() {
             chords: section.chords,
             context: sketch.parts.filter((other) => section.notes[other.role]).map((other) => ({ instrument: instruments[other.role] ?? other.instrument, name: other.role, notes: section.notes[other.role]! })),
             sketchId,
+            role: part.role,
           });
           if (notes) section.notes[part.role] = notes;
           else skipped.push(`${name} ${part.role}`);

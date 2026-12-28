@@ -52,6 +52,7 @@ async function writePart(plan: SongPlan, role: SongPlan["parts"][number], contex
     chords: plan.chords,
     context,
     fitKey: true,
+    role: role.role,
   };
   const result = await ask(buildPartMessages(request, 0), partSchema(request), 0.8, "part", 25_000);
   if (!result.ok) return null;
