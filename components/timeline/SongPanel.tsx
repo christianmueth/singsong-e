@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SongPlan } from "@/lib/timeline/generate";
+import type { SketchInfo } from "@/lib/timeline/model";
 
 export type SketchStep = "plan" | "drums" | "bass" | "chords" | "melody";
 const STEPS: { id: SketchStep; label: string }[] = [
@@ -17,16 +18,38 @@ const EXAMPLES = ["Rainy late-night lo-fi", "Upbeat synth-pop", "Acoustic campfi
 type Props = {
   /** Writes the sketch, reporting each step; resolves with the plan and any parts that failed. */
   onStart: (prompt: string, onStep: (step: SketchStep) => void) => Promise<{ plan: SongPlan; skipped: string[] }>;
+  /** The project's current sketch, if any (also after a reload). */
+  sketch?: SketchInfo;
+  /** Grows the sketch into a full song, instrumental or with lyrics and a vocal melody. */
+  onFullSong: (vocals: boolean, onStep: (text: string) => void) => Promise<{ bars: number; skipped: string[]; lyrics: string }>;
   onPlay: () => void;
   onClose: () => void;
 };
 
 /** "Start a song": one sentence in, an editable 8-bar sketch with drums, bass, chords and melody out. */
-export default function SongPanel({ onStart, onPlay, onClose }: Props) {
+export default function SongPanel({ onStart, sketch, onFullSong, onPlay, onClose }: Props) {
   const [prompt, setPrompt] = useState("");
   const [step, setStep] = useState<SketchStep | null>(null);
   const [result, setResult] = useState<{ plan: SongPlan; skipped: string[] } | null>(null);
   const [error, setError] = useState("");
+  const [vocals, setVocals] = useState(false);
+  const [songStep, setSongStep] = useState<string | null>(null);
+  const [songDone, setSongDone] = useState<{ bars: number; skipped: string[]; vocals: boolean } | null>(null);
+  const busy = step !== null || songStep !== null;
+
+  const fullSong = async () => {
+    setError("");
+    setSongDone(null);
+    setSongStep("Starting");
+    try {
+      const done = await onFullSong(vocals, setSongStep);
+      setSongDone({ bars: done.bars, skipped: done.skipped, vocals });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "The song couldn't be written.");
+    } finally {
+      setSongStep(null);
+    }
+  };
   const sectionRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -42,6 +65,7 @@ export default function SongPanel({ onStart, onPlay, onClose }: Props) {
     }
     setError("");
     setResult(null);
+    setSongDone(null);
     setStep("plan");
     try {
       setResult(await onStart(text.trim(), setStep));
@@ -81,7 +105,7 @@ export default function SongPanel({ onStart, onPlay, onClose }: Props) {
           placeholder="For example: rainy late-night lo-fi"
           className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
         />
-        <button type="submit" disabled={step !== null} className="rounded-full bg-teal-300 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
+        <button type="submit" disabled={busy} className="rounded-full bg-teal-300 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
           {step ? "Writing…" : result ? "Try another sketch" : "Write the sketch"}
         </button>
       </form>
@@ -90,7 +114,7 @@ export default function SongPanel({ onStart, onPlay, onClose }: Props) {
           <button
             key={example}
             type="button"
-            disabled={step !== null}
+            disabled={busy}
             onClick={() => {
               setPrompt(example);
               void start(example);
@@ -113,20 +137,42 @@ export default function SongPanel({ onStart, onPlay, onClose }: Props) {
         </ol>
       ) : null}
 
-      {result ? (
+      {sketch && !step ? (
         <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-slate-200" role="status">
           <p>
-            <span className="font-semibold text-white">{result.plan.title}</span> · {result.plan.tempo} BPM · {result.plan.key}
-            {result.plan.chords.length ? ` · ${result.plan.chords.join(" ")}` : ""}
+            <span className="font-semibold text-white">{sketch.plan.title}</span> · {sketch.plan.tempo} BPM · {sketch.plan.key}
+            {sketch.plan.chords.length ? ` · ${sketch.plan.chords.join(" ")}` : ""}
+            {sketch.full ? ` · full song${sketch.full === "vocals" ? " with lyrics" : ", instrumental"}` : ""}
           </p>
-          {result.plan.feel ? <p className="mt-1 text-slate-400">{result.plan.feel}</p> : null}
-          {result.skipped.length ? <p className="mt-1 text-amber-200">The {result.skipped.join(" and ")} part couldn&apos;t be written. Use Generate a part to add it.</p> : null}
+          {sketch.plan.feel ? <p className="mt-1 text-slate-400">{sketch.plan.feel}</p> : null}
+          {result?.skipped.length ? <p className="mt-1 text-amber-200">The {result!.skipped.join(" and ")} part couldn&apos;t be written. Use Generate a part to add it.</p> : null}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" onClick={onPlay} className="rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200">
               ▶ Play it
             </button>
-            <span className="text-xs text-slate-400">Double-click a part to edit its notes. Undo removes the whole sketch.</span>
+            <span className="text-xs text-slate-400">Double-click a part to edit its notes. Undo removes the whole {sketch.full ? "song" : "sketch"}.</span>
           </div>
+          <fieldset className="mt-3 border-t border-white/10 pt-3" disabled={busy}>
+            <legend className="sr-only">Make it a full song</legend>
+            <p className="text-sm text-white">Make it a full song: intro, verses, choruses, a bridge and an outro (56 bars).</p>
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <label className="flex items-center gap-1.5">
+                <input type="radio" name="song-vocals" checked={!vocals} onChange={() => setVocals(false)} /> Pure music (no vocals or lyrics)
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="radio" name="song-vocals" checked={vocals} onChange={() => setVocals(true)} /> With lyrics and a vocal melody to sing
+              </label>
+            </div>
+            <button type="button" onClick={() => void fullSong()} className="mt-2 rounded-full border border-teal-300/50 bg-teal-300/15 px-4 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">
+              {songStep ? `${songStep}…` : sketch.full ? "Write the full song again" : "Make it a full song"}
+            </button>
+            {songDone ? (
+              <p className="mt-2 text-teal-100">
+                Done: {songDone.bars} bars{songDone.vocals ? ", with lyrics (see Lyrics) and a Vocal melody track to sing along to" : ""}.
+                {songDone.skipped.length ? ` Couldn't write: ${songDone.skipped.join(", ")}.` : ""}
+              </p>
+            ) : null}
+          </fieldset>
         </div>
       ) : null}
 

@@ -2,8 +2,12 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { callLLMResult } from "@/lib/aiClient";
 import {
+  arrangeSchema,
+  buildArrangeMessages,
   buildPartMessages,
   buildPlanMessages,
+  parseArrangeRequest,
+  parseArrangement,
   parseModelAnswer,
   parsePartRequest,
   parsePlan,
@@ -21,20 +25,21 @@ export const maxDuration = 60;
 const hasClerkEnv = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY);
 
 // A light per-user limit (per server instance) so one account can't run up the OpenAI bill.
-// One action is one click: a part with its three versions, or a whole song sketch (a plan plus
-// up to six part requests that share a sketch id).
+// One action is one click: a part with its three versions, a whole song sketch (a plan plus its
+// parts, sharing a sketch id), or a full song (an arrangement plus up to twelve parts).
 const WINDOW_MS = 10 * 60 * 1000;
 const LIMIT = 20;
 const SKETCH_CALLS = 6;
+const SONG_CALLS = 14;
 const recent = new Map<string, number[]>();
-const sketches = new Map<string, { at: number; calls: number }>();
-function allow(userId: string, sketchId?: string) {
+const sketches = new Map<string, { at: number; calls: number; cap: number }>();
+function allow(userId: string, sketchId?: string, cap = SKETCH_CALLS) {
   const now = Date.now();
   for (const [id, sketch] of sketches) if (now - sketch.at > WINDOW_MS) sketches.delete(id);
   if (sketchId) {
     const sketch = sketches.get(`${userId}:${sketchId}`);
     if (sketch) {
-      if (sketch.calls >= SKETCH_CALLS) return false;
+      if (sketch.calls >= sketch.cap) return false;
       sketch.calls += 1;
       return true;
     }
@@ -46,7 +51,7 @@ function allow(userId: string, sketchId?: string) {
   }
   times.push(now);
   recent.set(userId, times);
-  if (sketchId) sketches.set(`${userId}:${sketchId}`, { at: now, calls: 1 });
+  if (sketchId) sketches.set(`${userId}:${sketchId}`, { at: now, calls: 1, cap });
   return true;
 }
 
@@ -80,7 +85,7 @@ export async function POST(req: Request) {
   }
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const sketchId = typeof body?.sketchId === "string" && /^[\w-]{8,64}$/.test(body.sketchId) ? body.sketchId : undefined;
-  if (!allow(userId, sketchId)) {
+  if (!allow(userId, sketchId, body?.mode === "arrange" ? SONG_CALLS : SKETCH_CALLS)) {
     return NextResponse.json({ ok: false, error: "That's a lot of AI requests in a short time. Wait a few minutes and try again." }, { status: 429 });
   }
 
@@ -92,6 +97,16 @@ export async function POST(req: Request) {
     const plan = parsePlan(result.content, parsed.request);
     if (!plan) return NextResponse.json({ ok: false, error: "The AI's plan couldn't be read. Try again." }, { status: 502 });
     return NextResponse.json({ ok: true, plan });
+  }
+
+  if (body?.mode === "arrange") {
+    const parsed = parseArrangeRequest(body);
+    if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: 400 });
+    const result = await ask(buildArrangeMessages(parsed.request), arrangeSchema(parsed.request.vocals), 0.9);
+    if (!result.ok) return failure(result.reason);
+    const arrangement = parseArrangement(result.content, parsed.request);
+    if (!arrangement) return NextResponse.json({ ok: false, error: "The AI's song plan couldn't be read. Try again." }, { status: 502 });
+    return NextResponse.json({ ok: true, arrangement });
   }
 
   const parsed = parsePartRequest(body);

@@ -48,6 +48,20 @@ export type Project = {
   clips: Clip[];
   loop: { enabled: boolean; start: number; end: number };
   snap: boolean;
+  /** The last "Start a song" sketch, kept so it can be grown into a full song (also after a reload). */
+  sketch?: SketchInfo;
+  /** Lyrics written for the song, as plain text. */
+  lyrics?: string;
+};
+
+export type SketchInfo = {
+  plan: { title: string; tempo: number; key: string; chords: string[]; feel: string };
+  startBar: number;
+  /** The four sketch parts as written, with the track each went on. */
+  parts: { role: "drums" | "bass" | "chords" | "melody"; instrument: InstrumentId; trackId: string; notes: Note[] }[];
+  /** Clips that belong to the sketch, or to the full song made from it. */
+  clipIds: string[];
+  full?: "instrumental" | "vocals";
 };
 
 export const TRACK_COUNT = 8;

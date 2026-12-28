@@ -1,0 +1,108 @@
+/**
+ * "Make it a full song": lays an 8-bar sketch, a chorus and a bridge out as intro, verse, chorus,
+ * verse, chorus, bridge, chorus, outro. Each section of each part is its own clip, so any of them
+ * can be edited, moved or deleted. Pure functions.
+ */
+import { newId, type Clip, type InstrumentId, type Note } from "./model";
+import type { Role } from "./theory";
+
+export type PartNotes = Partial<Record<Role, Note[]>>;
+export type SongTrack = { role: Role | "vocal"; trackId: string; instrument: InstrumentId };
+
+type Section = { name: string; bars: number; source: "verse" | "chorus" | "bridge"; roles: (Role | "vocal")[]; fadeOut?: boolean };
+
+/** The song's sections. With vocals, the melody instrument steps back so the vocal line is heard. */
+export function songSections(vocals: boolean): Section[] {
+  const full: Role[] = ["drums", "bass", "chords", "melody"];
+  const backing: (Role | "vocal")[] = ["drums", "bass", "chords", "vocal"];
+  const main = vocals ? backing : full;
+  return [
+    { name: "Intro", bars: 4, source: "verse", roles: vocals ? ["chords", "melody"] : ["chords", "drums"] },
+    { name: "Verse 1", bars: 8, source: "verse", roles: main },
+    { name: "Chorus 1", bars: 8, source: "chorus", roles: main },
+    { name: "Verse 2", bars: 8, source: "verse", roles: main },
+    { name: "Chorus 2", bars: 8, source: "chorus", roles: main },
+    { name: "Bridge", bars: 8, source: "bridge", roles: main },
+    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody"] : full },
+    { name: "Outro", bars: 4, source: "chorus", roles: ["chords", "bass"], fadeOut: true },
+  ];
+}
+
+export const songBars = (vocals: boolean) => songSections(vocals).reduce((sum, section) => sum + section.bars, 0);
+
+/** Notes between two beats, moved so the first beat is 0. */
+export function sliceNotes(notes: Note[], from: number, to: number): Note[] {
+  return notes
+    .filter((note) => note.start >= from - 1e-6 && note.start < to - 1e-6)
+    .map((note) => ({ ...note, start: +(note.start - from).toFixed(4), length: +Math.min(note.length, to - note.start).toFixed(4) }));
+}
+
+/** In the intro the drums play only their cymbals and hats, so the song can build. */
+const CYMBALS = new Set([42, 44, 46, 49, 51, 54, 70, 81]);
+
+export type SongInput = {
+  tracks: SongTrack[];
+  verse: PartNotes;
+  chorus: PartNotes;
+  bridge: PartNotes;
+  vocal?: { verse: Note[]; chorus: Note[]; bridge: Note[] };
+  vocals: boolean;
+  beatsPerBar: number;
+  /** Seconds. */
+  start: number;
+  barSeconds: number;
+};
+
+/** Every clip of the song, in time order. Sections with no notes for a part are left empty. */
+export function buildSongClips(input: SongInput): Clip[] {
+  const clips: Clip[] = [];
+  let bar = 0;
+  for (const section of songSections(input.vocals)) {
+    const beats = section.bars * input.beatsPerBar;
+    for (const role of section.roles) {
+      const track = input.tracks.find((item) => item.role === role);
+      if (!track) continue;
+      const source = role === "vocal" ? input.vocal?.[section.source] : input[section.source][role];
+      if (!source?.length) continue;
+      // Outro: the start of the chorus, with its last chord held to the end.
+      let notes = sliceNotes(source, 0, beats);
+      if (role === "drums" && section.name === "Intro") notes = notes.filter((note) => CYMBALS.has(note.pitch));
+      if (section.fadeOut && notes.length) {
+        const lastStart = Math.max(...notes.map((note) => note.start));
+        notes = notes.map((note) => (note.start === lastStart ? { ...note, length: +(beats - note.start).toFixed(4) } : note));
+      }
+      if (!notes.length) continue;
+      const duration = section.bars * input.barSeconds;
+      clips.push({
+        id: newId("clip"),
+        trackId: track.trackId,
+        bufferId: "",
+        name: section.name,
+        start: input.start + bar * input.barSeconds,
+        offset: 0,
+        duration,
+        fadeIn: 0,
+        fadeOut: section.fadeOut ? duration * 0.9 : 0,
+        midi: { instrument: track.instrument, notes },
+      });
+    }
+    bar += section.bars;
+  }
+  return clips;
+}
+
+/** Lyrics as text with section headings, in the order they are sung. */
+export function lyricsText(title: string, lyrics: { verse1: string[]; verse2: string[]; chorus: string[]; bridge: string[] }) {
+  const block = (name: string, lines: string[]) => (lines.length ? `[${name}]\n${lines.join("\n")}` : "");
+  return [title, block("Verse 1", lyrics.verse1), block("Chorus", lyrics.chorus), block("Verse 2", lyrics.verse2), block("Chorus", lyrics.chorus), block("Bridge", lyrics.bridge), block("Chorus", lyrics.chorus)]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** A short description of a part for the AI: its range and the notes of its first two bars. */
+export function describeBrief(notes: Note[] | undefined, beatsPerBar = 4): string {
+  if (!notes?.length) return "nothing";
+  const pitches = notes.map((note) => note.pitch);
+  const firstBars = notes.filter((note) => note.start < beatsPerBar * 2).slice(0, 40);
+  return `${notes.length} notes, MIDI ${Math.min(...pitches)}-${Math.max(...pitches)}; first two bars as pitch@beat: ${firstBars.map((note) => `${note.pitch}@${+note.start.toFixed(2)}`).join(" ")}`;
+}

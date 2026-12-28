@@ -367,3 +367,85 @@ export function parsePlan(text: string, request: PlanRequest): SongPlan | null {
     parts,
   };
 }
+/* ---------- Make it a full song: chords and ideas for a chorus and bridge, and optional lyrics ---------- */
+
+export type ArrangeRequest = { plan: Pick<SongPlan, "title" | "key" | "chords" | "feel" | "tempo">; vocals: boolean; beatsPerBar: number };
+export type Arrangement = {
+  chorusChords: string[];
+  bridgeChords: string[];
+  chorusIdea: string;
+  bridgeIdea: string;
+  /** Four lines per section; empty when the song is instrumental. */
+  lyrics: { verse1: string[]; verse2: string[]; chorus: string[]; bridge: string[] };
+};
+
+const cleanChords = (value: unknown, bars: number) => {
+  const list = Array.isArray(value) ? value.map((chord) => cleanText(chord, 12)).filter(Boolean) : [];
+  return list.length ? Array.from({ length: bars }, (_, index) => list[index % list.length]) : [];
+};
+const cleanLines = (value: unknown) => (Array.isArray(value) ? value.map((line) => cleanText(line, 80)).filter(Boolean).slice(0, 6) : []);
+
+export function parseArrangeRequest(body: unknown): { ok: true; request: ArrangeRequest } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "Send the song details as JSON." };
+  const raw = body as Record<string, unknown>;
+  const plan = raw.plan && typeof raw.plan === "object" ? (raw.plan as Record<string, unknown>) : null;
+  if (!plan) return { ok: false, error: "Write a sketch first." };
+  const chords = cleanChords(plan.chords, SKETCH_BARS);
+  return {
+    ok: true,
+    request: {
+      plan: { title: cleanText(plan.title, 60) || "Untitled", key: cleanText(plan.key, 40) || "C major", chords, feel: cleanText(plan.feel, 300), tempo: Math.round(clampNumber(plan.tempo, 40, 240, 120)) },
+      vocals: raw.vocals === true,
+      beatsPerBar: Math.round(clampNumber(raw.beatsPerBar, 2, 7, 4)),
+    },
+  };
+}
+
+export function arrangeSchema(vocals: boolean) {
+  const lines = { type: "array", items: { type: "string" } };
+  const base = {
+    chorusChords: { type: "array", items: { type: "string" } },
+    bridgeChords: { type: "array", items: { type: "string" } },
+    chorusIdea: { type: "string" },
+    bridgeIdea: { type: "string" },
+  };
+  const lyrics = { type: "object", additionalProperties: false, required: ["verse1", "verse2", "chorus", "bridge"], properties: { verse1: lines, verse2: lines, chorus: lines, bridge: lines } };
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: [...Object.keys(base), ...(vocals ? ["lyrics"] : [])],
+    properties: vocals ? { ...base, lyrics } : base,
+  };
+}
+
+export function buildArrangeMessages(request: ArrangeRequest) {
+  const { plan } = request;
+  const system = [
+    "You are a songwriter turning an 8-bar verse sketch into a full song: intro, verse, chorus, verse, chorus, bridge, chorus, outro.",
+    `Return JSON with \`chorusChords\` and \`bridgeChords\`, exactly ${SKETCH_BARS} chord names each, one per bar, in the song's key; the chorus should lift (for example start on the IV or the relative major) and the bridge should contrast. Also return \`chorusIdea\` and \`bridgeIdea\`: one sentence each on how the parts should change (energy, rhythm, register).`,
+    request.vocals
+      ? "Also write original lyrics in `lyrics`: `verse1`, `verse2`, `chorus` and `bridge`, four short singable lines each (one line per two bars). Fit the song's mood and title, use plain words, avoid cliches, and never quote existing songs."
+      : "The song is instrumental: no vocals or lyrics.",
+  ].join("\n");
+  const user = [`Title: ${plan.title}.`, `Feel: ${plan.feel || "not given"}.`, `Key: ${plan.key}. Tempo: ${plan.tempo} BPM, ${request.beatsPerBar} beats per bar.`, `Verse chords: ${plan.chords.join(" | ") || "not given"}.`].join("\n");
+  return [
+    { role: "system" as const, content: system },
+    { role: "user" as const, content: user },
+  ];
+}
+
+export function parseArrangement(text: string, request: ArrangeRequest): Arrangement | null {
+  const data = readJson(text);
+  if (!data) return null;
+  const verse = request.plan.chords.length ? request.plan.chords : ["C"];
+  const lyrics = data.lyrics && typeof data.lyrics === "object" ? (data.lyrics as Record<string, unknown>) : {};
+  return {
+    chorusChords: cleanChords(data.chorusChords, SKETCH_BARS).length ? cleanChords(data.chorusChords, SKETCH_BARS) : cleanChords(verse, SKETCH_BARS),
+    bridgeChords: cleanChords(data.bridgeChords, SKETCH_BARS).length ? cleanChords(data.bridgeChords, SKETCH_BARS) : cleanChords(verse, SKETCH_BARS),
+    chorusIdea: cleanText(data.chorusIdea, 300) || "Bigger and fuller than the verse.",
+    bridgeIdea: cleanText(data.bridgeIdea, 300) || "A calmer contrast before the last chorus.",
+    lyrics: request.vocals
+      ? { verse1: cleanLines(lyrics.verse1), verse2: cleanLines(lyrics.verse2), chorus: cleanLines(lyrics.chorus), bridge: cleanLines(lyrics.bridge) }
+      : { verse1: [], verse2: [], chorus: [], bridge: [] },
+  };
+}

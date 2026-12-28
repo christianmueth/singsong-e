@@ -6,8 +6,10 @@ import { demoParts } from "@/lib/timeline/demo";
 import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/timeline/engine";
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
 import SongPanel, { type SketchStep } from "@/components/timeline/SongPanel";
+import LyricsPanel from "@/components/timeline/LyricsPanel";
+import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
 import PianoRoll from "@/components/timeline/PianoRoll";
-import { AUTO, SKETCH_BARS, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
+import { AUTO, SKETCH_BARS, type Arrangement, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
 import { isDrumKit } from "@/lib/timeline/instruments";
 import { applySwing, nextStep, roleFromName, roleOf, type Role } from "@/lib/timeline/theory";
 import { chromaBySegment, estimateChords, estimateKey, parseChords } from "@/lib/timeline/harmony";
@@ -42,6 +44,7 @@ import {
   type InstrumentId,
   type MidiData,
   type Project,
+  type SketchInfo,
 } from "@/lib/timeline/model";
 
 const TRACK_H = 76;
@@ -57,6 +60,14 @@ type Drag =
  * SingSong-E's multitrack timeline (beta): eight tracks of audio with cut, trim, fades, loop,
  * snap to beat, unlimited undo, microphone recording with a metronome, a mixer and WAV export.
  */
+const ROLE_NAMES: Record<Role, string> = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" };
+
+const REVISIONS: Record<Exclude<Change, "swing" | "lastTwo">, { label: string; instruction: string }> = {
+  simpler: { label: "Simpler", instruction: "make it simpler, with fewer notes and more space, keeping the main idea" },
+  busier: { label: "Busier", instruction: "make it busier, with more notes and rhythmic movement, keeping the same feel" },
+  darker: { label: "Darker", instruction: "make it darker: lower register, more minor colour and softer dynamics" },
+};
+
 export default function TimelineEditor() {
   const engineRef = useRef<TimelineEngine | null>(null);
   if (!engineRef.current) engineRef.current = new TimelineEngine();
@@ -80,8 +91,7 @@ export default function TimelineEditor() {
   const [generateForm, setGenerateForm] = useState<GenerateForm | null>(null);
   const [lastGeneratedId, setLastGeneratedId] = useState<string | null>(null);
   const [songOpen, setSongOpen] = useState(false);
-  // The clips of the last song sketch, so "Try another sketch" can replace them.
-  const sketchRef = useRef<{ clipIds: string[]; startBar: number } | null>(null);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
   const noteDragRef = useRef(false);
 
   const peaksRef = useRef(new Map<string, Float32Array>());
@@ -235,7 +245,6 @@ export default function TimelineEditor() {
       setSelectedId(null);
       setEditingId(null);
       setLastGeneratedId(null);
-      sketchRef.current = null;
       engine.seek(fresh, 0);
       await flushSave();
     },
@@ -273,7 +282,6 @@ export default function TimelineEditor() {
         setSaveState("saved");
         setEditingId(null);
         setLastGeneratedId(null);
-      sketchRef.current = null;
         const missing = loaded.record.project.clips.filter((clip) => !clip.midi && !loaded.buffers.has(clip.bufferId)).length;
         if (missing) toast.error(`${missing} clip${missing === 1 ? "" : "s"} lost ${missing === 1 ? "its" : "their"} audio (the browser may have cleared storage).`);
       } catch {
@@ -692,11 +700,6 @@ export default function TimelineEditor() {
     [lastGeneratedId],
   );
 
-  const REVISIONS: Record<Exclude<Change, "swing" | "lastTwo">, { label: string; instruction: string }> = {
-    simpler: { label: "Simpler", instruction: "make it simpler, with fewer notes and more space, keeping the main idea" },
-    busier: { label: "Busier", instruction: "make it busier, with more notes and rhythmic movement, keeping the same feel" },
-    darker: { label: "Darker", instruction: "make it darker: lower register, more minor colour and softer dynamics" },
-  };
 
   const revisePart = useCallback(
     async (form: GenerateForm, harmony: Harmony, base: PartVersion, change: Change): Promise<PartVersion> => {
@@ -729,8 +732,6 @@ export default function TimelineEditor() {
       const notes = change === "lastTwo" ? [...base.notes.filter((note) => note.start < fromBeat), ...answer.notes.filter((note) => note.start >= fromBeat)] : answer.notes;
       return { instrument: base.instrument, notes, summary: answer.summary, label: change === "lastTwo" ? "New ending" : REVISIONS[change].label };
     },
-    // REVISIONS is constant text.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [askAI, contextFor, lastGeneratedId],
   );
 
@@ -746,25 +747,43 @@ export default function TimelineEditor() {
 
   /* ---------- Start a song ---------- */
 
+  /** One part for a sketch or song: one version, notes kept in the key, retried once. */
+  const writePart = useCallback(
+    async (body: Record<string, unknown>): Promise<MidiData["notes"] | null> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const data = await askAI<{ versions: { notes: MidiData["notes"] }[] }>({ ...body, versions: 1, fitKey: true });
+          if (data.versions[0]?.notes.length) return data.versions[0].notes;
+        } catch (error) {
+          // A rate limit or sign-in problem won't fix itself on a retry.
+          if (error instanceof Error && /session|a lot of AI requests|isn't set up/.test(error.message)) throw error;
+        }
+      }
+      return null;
+    },
+    [askAI],
+  );
+
   const startSong = useCallback(
     async (prompt: string, onStep: (step: SketchStep) => void) => {
       if (!readyRef.current) throw new Error("The project is still opening. Try again in a moment.");
       const before = projectRef.current;
-      // "Try another sketch" replaces the previous one.
-      const previous = sketchRef.current?.clipIds.filter((id) => before.clips.some((clip) => clip.id === id)) ?? [];
-      let base = previous.reduce((value, id) => deleteClip(value, id), before);
+      // "Try another sketch" replaces the previous sketch (or the full song made from it).
+      const previous = before.sketch?.clipIds.filter((id) => before.clips.some((clip) => clip.id === id)) ?? [];
+      const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
+      let base = strip(before);
       const others = base.clips.length > 0;
       const tempoLocked = others;
-      const startBar = previous.length && sketchRef.current ? sketchRef.current.startBar : others ? Math.floor(engine.position() / barLength(base) + 1e-6) + 1 : 1;
+      const startBar = previous.length && before.sketch ? before.sketch.startBar : others ? Math.floor(engine.position() / barLength(base) + 1e-6) + 1 : 1;
       const emptyTracks = base.tracks.filter((track) => !base.clips.some((clip) => clip.trackId === track.id)).length;
-      if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks}. Start a new project, or clear some tracks.`);
+      if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks}. Press Add track, start a new project, or clear some tracks.`);
       const sketchId = `sk-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
       const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, sketchId });
       const written: { role: Role; instrument: InstrumentId; notes: MidiData["notes"] }[] = [];
       const skipped: string[] = [];
       for (const part of plan.parts) {
         onStep(part.role);
-        const body = {
+        const notes = await writePart({
           prompt: `${part.description}${plan.feel ? ` The song: ${plan.feel}` : ""}`,
           instrument: part.instrument,
           tempo: plan.tempo,
@@ -773,36 +792,27 @@ export default function TimelineEditor() {
           key: plan.key,
           chords: plan.chords,
           context: written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes })),
-          versions: 1,
-          fitKey: true,
           sketchId,
-        };
-        let notes: MidiData["notes"] | null = null;
-        for (let attempt = 0; attempt < 2 && !notes; attempt += 1) {
-          try {
-            const data = await askAI<{ versions: { notes: MidiData["notes"] }[] }>(body);
-            notes = data.versions[0]?.notes ?? null;
-          } catch (error) {
-            // A rate limit or sign-in problem won't fix itself on a retry.
-            if (error instanceof Error && /session|a lot of AI requests|isn't set up/.test(error.message)) throw error;
-          }
-        }
+        });
         if (notes?.length) written.push({ role: part.role, instrument: part.instrument, notes });
         else skipped.push(part.role);
       }
       if (!written.length) throw new Error("The AI couldn't write any of the parts. Try again in a moment.");
 
       // Everything goes in as one change, so a single Undo removes the whole sketch.
-      if (projectRef.current !== before) base = previous.reduce((value, id) => deleteClip(value, id), projectRef.current);
+      if (projectRef.current !== before) base = strip(projectRef.current);
       let next = tempoLocked ? base : setTempo(base, plan.tempo);
       const bar = barLength(next);
       const start = (startBar - 1) * bar;
       const duration = SKETCH_BARS * bar;
       const clipIds: string[] = [];
-      const ROLE_NAMES: Record<Role, string> = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" };
+      const parts: SketchInfo["parts"] = [];
       for (const part of written) {
+        // Reuse the track this role had in the previous sketch, else take an empty one.
+        const previousTrack = before.sketch?.parts.find((item) => item.role === part.role)?.trackId;
         const empty = next.tracks.find((track) => !next.clips.some((clip) => clip.trackId === track.id));
-        const trackId = freeTrackAt(next, start, duration, empty?.id);
+        const preferred = previousTrack && freeTrackAt(next, start, duration, previousTrack) === previousTrack ? previousTrack : empty?.id;
+        const trackId = freeTrackAt(next, start, duration, preferred);
         if (!trackId) {
           skipped.push(part.role);
           continue;
@@ -813,10 +823,10 @@ export default function TimelineEditor() {
         const track = next.tracks.find((item) => item.id === trackId);
         if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role] });
         clipIds.push(clip.id);
+        parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
       }
-      const final = next;
+      const final: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
       setHistory((value) => commit(value, final));
-      sketchRef.current = { clipIds, startBar };
       setSelectedId(null);
       setEditingId(null);
       if (nameRef.current === "Untitled project") {
@@ -826,7 +836,102 @@ export default function TimelineEditor() {
       engine.seek(final, start);
       return { plan, skipped };
     },
-    [askAI, engine],
+    [askAI, engine, writePart],
+  );
+
+  /** Grows the sketch into intro, verses, choruses, a bridge and an outro; optionally with lyrics and a vocal melody. */
+  const makeFullSong = useCallback(
+    async (vocals: boolean, onStep: (text: string) => void) => {
+      const before = projectRef.current;
+      const sketch = before.sketch;
+      if (!sketch) throw new Error("Write a sketch first.");
+      const bar = barLength(before);
+      const start = (sketch.startBar - 1) * bar;
+      const totalBars = songBars(vocals);
+      // The verse is the sketch as it is now, with any edits; if its clips are gone, as first written.
+      const verse: PartNotes = {};
+      for (const part of sketch.parts) {
+        const clip = sketch.full ? undefined : before.clips.find((item) => sketch.clipIds.includes(item.id) && item.trackId === part.trackId && item.midi);
+        verse[part.role] = clip?.midi ? clip.midi.notes : part.notes;
+      }
+      const instruments = Object.fromEntries(sketch.parts.map((part) => {
+        const clip = before.clips.find((item) => sketch.clipIds.includes(item.id) && item.trackId === part.trackId && item.midi);
+        return [part.role, clip?.midi?.instrument ?? part.instrument];
+      })) as Partial<Record<Role, InstrumentId>>;
+      const previous = sketch.clipIds.filter((id) => before.clips.some((clip) => clip.id === id));
+      const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
+      // Check for room before spending AI requests: every sketch track must be free for the whole song.
+      const songEnd = start + totalBars * bar;
+      const base = strip(before);
+      const blocked = sketch.parts.filter((part) => base.clips.some((clip) => clip.trackId === part.trackId && clip.start < songEnd && clipEnd(clip) > start));
+      if (blocked.length) throw new Error(`Other clips are in the way on the ${blocked.map((part) => ROLE_NAMES[part.role]).join(", ")} track${blocked.length > 1 ? "s" : ""}. The song needs ${totalBars} bars from bar ${sketch.startBar}.`);
+      const vocalTrack = vocals ? base.tracks.find((track) => !base.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id)) : undefined;
+      if (vocals && !vocalTrack) throw new Error("The vocal melody needs one more empty track. Press Add track, or clear one.");
+
+      const sketchId = `sg-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
+      onStep("Planning the chorus and bridge");
+      const { arrangement } = await askAI<{ arrangement: Arrangement }>({ mode: "arrange", plan: sketch.plan, vocals, beatsPerBar: before.beatsPerBar, sketchId });
+      const sections = { chorus: { chords: arrangement.chorusChords, idea: arrangement.chorusIdea, notes: {} as PartNotes }, bridge: { chords: arrangement.bridgeChords, idea: arrangement.bridgeIdea, notes: {} as PartNotes } };
+      const skipped: string[] = [];
+      for (const name of ["chorus", "bridge"] as const) {
+        const section = sections[name];
+        for (const part of sketch.parts) {
+          const instrument = instruments[part.role] ?? part.instrument;
+          onStep(`Writing the ${name}: ${ROLE_NAMES[part.role].toLowerCase()}`);
+          const notes = await writePart({
+            prompt: `The ${name} of the song. ${section.idea} Write the ${part.role} part. In the verse it played: ${describeBrief(verse[part.role])}. The song: ${sketch.plan.feel}`,
+            instrument,
+            tempo: before.tempo,
+            beatsPerBar: before.beatsPerBar,
+            bars: SKETCH_BARS,
+            key: sketch.plan.key,
+            chords: section.chords,
+            context: sketch.parts.filter((other) => section.notes[other.role]).map((other) => ({ instrument: instruments[other.role] ?? other.instrument, name: other.role, notes: section.notes[other.role]! })),
+            sketchId,
+          });
+          if (notes) section.notes[part.role] = notes;
+          else skipped.push(`${name} ${part.role}`);
+        }
+      }
+      let vocal: { verse: MidiData["notes"]; chorus: MidiData["notes"]; bridge: MidiData["notes"] } | undefined;
+      if (vocals) {
+        vocal = { verse: [], chorus: [], bridge: [] };
+        const sources = { verse: { chords: sketch.plan.chords, notes: verse, lines: arrangement.lyrics.verse1 }, chorus: { chords: sections.chorus.chords, notes: sections.chorus.notes, lines: arrangement.lyrics.chorus }, bridge: { chords: sections.bridge.chords, notes: sections.bridge.notes, lines: arrangement.lyrics.bridge } };
+        for (const name of ["verse", "chorus", "bridge"] as const) {
+          onStep(`Writing the vocal melody: ${name}`);
+          const source = sources[name];
+          const notes = await writePart({
+            prompt: `A singable lead vocal melody for the ${name}, for these lyrics (one line per two bars): ${source.lines.join(" / ") || "(wordless)"}. About one note per syllable, natural word stress on strong beats, a breath between lines, within a comfortable singing range.${name === "chorus" ? " The chorus melody should be the catchiest, a little higher than the verse." : ""}`,
+            instrument: "choir",
+            tempo: before.tempo,
+            beatsPerBar: before.beatsPerBar,
+            bars: SKETCH_BARS,
+            key: sketch.plan.key,
+            chords: source.chords,
+            context: sketch.parts.filter((part) => part.role !== "melody" && source.notes[part.role]).map((part) => ({ instrument: instruments[part.role] ?? part.instrument, name: part.role, notes: source.notes[part.role]! })),
+            sketchId,
+          });
+          if (notes) vocal[name] = notes;
+          else skipped.push(`${name} vocal`);
+        }
+      }
+
+      const latest = projectRef.current !== before ? strip(projectRef.current) : base;
+      const tracks: SongTrack[] = sketch.parts.map((part) => ({ role: part.role, trackId: part.trackId, instrument: instruments[part.role] ?? part.instrument }));
+      if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
+      const clips = buildSongClips({ tracks, verse, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
+      let next = clips.reduce((value, clip) => addClip(value, clip), latest);
+      if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody" });
+      const lyrics = vocals ? lyricsText(sketch.plan.title, arrangement.lyrics) : next.lyrics;
+      const final: Project = { ...next, lyrics, sketch: { ...sketch, clipIds: clips.map((clip) => clip.id), full: vocals ? "vocals" : "instrumental" } };
+      setHistory((value) => commit(value, final));
+      setSelectedId(null);
+      setEditingId(null);
+      engine.seek(final, start);
+      if (vocals) setLyricsOpen(true);
+      return { bars: totalBars, skipped, lyrics: vocals ? lyrics ?? "" : "" };
+    },
+    [askAI, engine, writePart],
   );
   const getPosition = useCallback(() => engine.position(), [engine]);
   const audition = useCallback((instrument: InstrumentId, pitch: number, velocity: number) => void engine.previewNote(instrument, pitch, velocity), [engine]);
@@ -1156,6 +1261,7 @@ export default function TimelineEditor() {
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => { setGenerateForm(null); setSongOpen(true); }} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Start a song</button>
+          {project.lyrics ? <button type="button" onClick={() => setLyricsOpen((open) => !open)} aria-pressed={lyricsOpen} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Lyrics</button> : null}
           <button type="button" onClick={openGenerate} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Generate a part</button>
           <button type="button" onClick={addMidiClip} disabled={recording} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10 disabled:opacity-40">New MIDI clip</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Import audio</button>
@@ -1307,7 +1413,11 @@ export default function TimelineEditor() {
         />
       ) : null}
 
-      {songOpen ? <SongPanel onStart={startSong} onPlay={() => void playFromBar(sketchRef.current?.startBar ?? 1)} onClose={() => setSongOpen(false)} /> : null}
+      {songOpen ? (
+        <SongPanel sketch={project.sketch} onStart={startSong} onFullSong={makeFullSong} onPlay={() => void playFromBar(projectRef.current.sketch?.startBar ?? 1)} onClose={() => setSongOpen(false)} />
+      ) : null}
+
+      {lyricsOpen ? <LyricsPanel lyrics={project.lyrics ?? ""} onChange={(text) => apply((current) => ({ ...current, lyrics: text }))} onClose={() => setLyricsOpen(false)} /> : null}
 
       {editingClip ? (
         <PianoRoll
