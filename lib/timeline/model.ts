@@ -66,9 +66,15 @@ export type SketchInfo = {
   full?: "instrumental" | "vocals";
 };
 
+/** Tracks in a new project, and the most a project can have. */
 export const TRACK_COUNT = 8;
+export const MAX_TRACKS = 16;
 export const MIN_CLIP = 0.05;
-const COLORS = ["#3dff63", "#22d3ee", "#a78bfa", "#fbbf24", "#f472b6", "#60a5fa", "#fb923c", "#a3e635"];
+const COLORS = ["#3dff63", "#22d3ee", "#a78bfa", "#fbbf24", "#f472b6", "#60a5fa", "#fb923c", "#a3e635", "#f87171", "#34d399", "#c084fc", "#facc15", "#38bdf8", "#fb7185", "#4ade80", "#e879f9"];
+
+function makeTrack(index: number): Track {
+  return { id: `track-${index}`, name: `Track ${index}`, color: COLORS[(index - 1) % COLORS.length], volume: 0.8, pan: 0, mute: false, solo: false };
+}
 
 let counter = 0;
 export function newId(prefix: string) {
@@ -80,15 +86,7 @@ export function createProject(): Project {
   return {
     tempo: 120,
     beatsPerBar: 4,
-    tracks: Array.from({ length: TRACK_COUNT }, (_, index) => ({
-      id: `track-${index + 1}`,
-      name: `Track ${index + 1}`,
-      color: COLORS[index % COLORS.length],
-      volume: 0.8,
-      pan: 0,
-      mute: false,
-      solo: false,
-    })),
+    tracks: Array.from({ length: TRACK_COUNT }, (_, index) => makeTrack(index + 1)),
     clips: [],
     loop: { enabled: false, start: 0, end: 8 },
     snap: true,
@@ -201,6 +199,34 @@ export function setTempo(project: Project, tempo: number): Project {
     ),
   };
 }
+
+/** Adds an empty track at the bottom, numbered after the highest "track-N" so ids never repeat. */
+export function addTrack(project: Project): Project {
+  if (project.tracks.length >= MAX_TRACKS) return project;
+  const highest = Math.max(0, ...project.tracks.map((track) => Number(/^track-(\d+)$/.exec(track.id)?.[1] ?? 0)));
+  return { ...project, tracks: [...project.tracks, makeTrack(highest + 1)] };
+}
+
+/** Removes a track, only if it has no clips and is not the last one. */
+export function removeTrack(project: Project, id: string): Project {
+  if (project.tracks.length <= 1 || project.clips.some((clip) => clip.trackId === id)) return project;
+  return { ...project, tracks: project.tracks.filter((track) => track.id !== id) };
+}
+
+/** Adds tracks until `enough` is true or the track limit is reached (check `enough` again after). */
+export function withRoom(project: Project, enough: (value: Project) => boolean): Project {
+  let next = project;
+  while (!enough(next) && next.tracks.length < MAX_TRACKS) next = addTrack(next);
+  return next;
+}
+
+/** Brings in tracks that `from` has and `project` lacks (added by withRoom on an earlier copy). */
+export function includeTracks(project: Project, from: Project): Project {
+  const missing = from.tracks.filter((track) => !project.tracks.some((item) => item.id === track.id));
+  return missing.length ? { ...project, tracks: [...project.tracks, ...missing].slice(0, MAX_TRACKS) } : project;
+}
+
+export const emptyTrackCount = (project: Project) => project.tracks.filter((track) => !project.clips.some((clip) => clip.trackId === track.id)).length;
 
 export function updateTrack(project: Project, id: string, change: Partial<Track>): Project {
   return { ...project, tracks: project.tracks.map((track) => (track.id === id ? { ...track, ...change } : track)) };

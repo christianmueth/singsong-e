@@ -43,6 +43,12 @@ import {
   trimStart,
   undo,
   updateTrack,
+  addTrack,
+  removeTrack,
+  withRoom,
+  includeTracks,
+  emptyTrackCount,
+  MAX_TRACKS,
   type Clip,
   type History,
   type InstrumentId,
@@ -514,7 +520,8 @@ export default function TimelineEditor() {
           const mode = modeFor(`${sourceTrack?.name ?? ""} ${clip.name}`);
           const raw = await transcribeClip(buffer, clip, mode, (text) => setBusy(`${clip.name}: ${text}`));
           if (projectIdRef.current !== projectId) return;
-          const current = projectRef.current;
+          // Adds a track when none is free where the clip plays (up to the track limit).
+          const current = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, clip.start, clip.duration)));
           const notes = toClipNotes(raw, current.tempo, mode);
           if (!notes.length) {
             toast.message(`No clear notes were found in "${clip.name}".`);
@@ -523,7 +530,7 @@ export default function TimelineEditor() {
           const empty = current.tracks.find((track) => !current.clips.some((item) => item.trackId === track.id));
           const trackId = freeTrackAt(current, clip.start, clip.duration, empty?.id);
           if (!trackId) {
-            toast.error(`No track is free where "${clip.name}" plays. Press Add track, or clear one.`);
+            toast.error(`No track is free where "${clip.name}" plays, and the project has the most tracks it can (${MAX_TRACKS}). Clear one first.`);
             continue;
           }
           const instrument = mode === "bass" ? "fingerbass" : "piano";
@@ -531,7 +538,7 @@ export default function TimelineEditor() {
           const midiClip: Clip = { ...createMidiClip(trackId, clip.start, clip.duration, instrument), name: `${clip.name} (notes)`, midi: { instrument, notes: notes.filter((note) => note.start < durationBeats) } };
           const wasEmpty = !current.clips.some((item) => item.trackId === trackId);
           apply((value) => {
-            let next = addClip(value, midiClip);
+            let next = addClip(includeTracks(value, current), midiClip);
             if (wasEmpty) next = updateTrack(next, trackId, { name: `${sourceTrack?.name && !/^Track \d+$/.test(sourceTrack.name) ? sourceTrack.name : clip.name} notes`.slice(0, 40), mute: purpose === "guide" });
             if (purpose === "play" && sourceTrack) next = updateTrack(next, sourceTrack.id, { mute: true });
             return next;
@@ -570,8 +577,9 @@ export default function TimelineEditor() {
       toast.error("Stem splitting handles up to 10 minutes at a time. Cut the clip shorter first.");
       return;
     }
-    if (freeTracksFor(projectRef.current, clip).length < STEMS.length) {
-      toast.error(`Splitting needs ${STEMS.length} free tracks where this clip plays. Clear some tracks or move the clip first.`);
+    const roomFor = (count: number) => withRoom(projectRef.current, (value) => freeTracksFor(value, clip).length >= count);
+    if (freeTracksFor(roomFor(STEMS.length), clip).length < STEMS.length) {
+      toast.error(`Splitting needs ${STEMS.length} free tracks where this clip plays, and there isn't room for them within ${MAX_TRACKS} tracks. Clear some tracks or move the clip first.`);
       return;
     }
     if (
@@ -588,13 +596,14 @@ export default function TimelineEditor() {
         toast.message("No sound was found in this clip to split.");
         return;
       }
-      if (freeTracksFor(projectRef.current, clip).length < stems.length) {
+      const roomy = roomFor(stems.length);
+      if (freeTracksFor(roomy, clip).length < stems.length) {
         toast.error(`The stems need ${stems.length} free tracks where the clip plays, and some were filled while splitting. Clear them and split again.`);
         return;
       }
       const idsBefore = new Set(projectRef.current.clips.map((item) => item.id));
       const placed = placeStems(
-        projectRef.current,
+        roomy,
         clip,
         stems.map((stem) => ({ label: stem.label, bufferId: registerBuffer(stem.buffer), duration: stem.buffer.duration })),
       );
@@ -616,17 +625,17 @@ export default function TimelineEditor() {
   /* ---------- MIDI ---------- */
 
   const addMidiClip = useCallback(() => {
-    const current = projectRef.current;
-    const bar = barLength(current);
+    const bar = barLength(projectRef.current);
     const start = Math.floor(engine.position() / bar + 1e-6) * bar;
     const duration = bar * 4;
+    const current = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, start, duration)));
     const trackId = freeTrackAt(current, start, duration, current.clips.find((clip) => clip.id === selectedId)?.trackId);
     if (!trackId) {
       toast.error("No track has room for a 4-bar clip at the playhead. Move the playhead or clear some space.");
       return;
     }
     const clip = createMidiClip(trackId, start, duration);
-    apply((value) => addClip(value, clip));
+    apply((value) => addClip(includeTracks(value, current), clip));
     setSelectedId(clip.id);
     setEditingId(clip.id);
   }, [apply, engine, selectedId]);
@@ -750,7 +759,8 @@ export default function TimelineEditor() {
         }
       }
       // Check for room before spending an AI request.
-      if (!freeTrackAt(current, start, duration)) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars under More options.`);
+      const fits = (value: Project) => Boolean(freeTrackAt(value, start, duration));
+      if (!fits(withRoom(current, fits))) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars under More options.`);
       const data = await askAI<{ versions: { instrument: InstrumentId; notes: MidiData["notes"]; summary: string }[] }>({
         prompt: form.prompt,
         instrument: form.instrument,
@@ -764,7 +774,7 @@ export default function TimelineEditor() {
       });
       const versions: PartVersion[] = data.versions.map((version, index) => ({ ...version, label: `Version ${index + 1}` }));
       const first = versions[0];
-      const latest = projectRef.current;
+      const latest = withRoom(projectRef.current, fits);
       // Prefer a track that already plays this instrument, then an empty track, then any free one.
       const sameInstrument = latest.tracks.find((track) => latest.clips.some((item) => item.trackId === track.id && item.midi?.instrument === first.instrument) && freeTrackAt(latest, start, duration, track.id) === track.id);
       const emptyTrack = latest.tracks.find((track) => !latest.clips.some((item) => item.trackId === track.id));
@@ -772,8 +782,8 @@ export default function TimelineEditor() {
       if (!trackId) throw new Error(`No track is free from bar ${form.startBar} for ${form.bars} bars. Clear some space, or choose other bars under More options.`);
       const clip = { ...createMidiClip(trackId, start, duration, first.instrument), name: `${instrumentLabel(first.instrument)} (AI)`, midi: { instrument: first.instrument, notes: first.notes } };
       apply((value) => {
-        let next = addClip(value, clip);
-        const track = value.tracks.find((item) => item.id === trackId);
+        let next = addClip(includeTracks(value, latest), clip);
+        const track = latest.tracks.find((item) => item.id === trackId);
         // An empty track still called "Track N" takes the instrument's name.
         if (track && /^Track \d+$/.test(track.name) && !value.clips.some((item) => item.trackId === trackId)) next = updateTrack(next, trackId, { name: instrumentLabel(first.instrument) });
         return next;
@@ -870,12 +880,13 @@ export default function TimelineEditor() {
       // "Try another sketch" replaces the previous sketch (or the full song made from it).
       const previous = before.sketch?.clipIds.filter((id) => before.clips.some((clip) => clip.id === id)) ?? [];
       const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
-      let base = strip(before);
+      const roomy = (value: Project) => withRoom(value, (item) => emptyTrackCount(item) >= 4);
+      let base = roomy(strip(before));
       const others = base.clips.length > 0;
       const tempoLocked = others;
       const startBar = previous.length && before.sketch ? before.sketch.startBar : others ? Math.floor(engine.position() / barLength(base) + 1e-6) + 1 : 1;
-      const emptyTracks = base.tracks.filter((track) => !base.clips.some((clip) => clip.trackId === track.id)).length;
-      if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks}. Press Add track, start a new project, or clear some tracks.`);
+      const emptyTracks = emptyTrackCount(base);
+      if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks} (it has the most tracks it can, ${MAX_TRACKS}). Start a new project or clear some tracks.`);
       const sketchId = `sk-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
       // Music already in the project (audio, or notes such as converted vocals): keep its key and follow its notes.
       const sketchStart = (startBar - 1) * barLength(base);
@@ -904,7 +915,7 @@ export default function TimelineEditor() {
       if (!written.length) throw new Error("The AI couldn't write any of the parts. Try again in a moment.");
 
       // Everything goes in as one change, so a single Undo removes the whole sketch.
-      if (projectRef.current !== before) base = strip(projectRef.current);
+      if (projectRef.current !== before) base = roomy(strip(projectRef.current));
       let next = tempoLocked ? base : setTempo(base, plan.tempo);
       const bar = barLength(next);
       const start = (startBar - 1) * bar;
@@ -966,11 +977,12 @@ export default function TimelineEditor() {
       const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
       // Check for room before spending AI requests: every sketch track must be free for the whole song.
       const songEnd = start + totalBars * bar;
-      const base = strip(before);
+      const vocalFree = (value: Project) => value.tracks.some((track) => !value.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id));
+      const base = vocals ? withRoom(strip(before), vocalFree) : strip(before);
       const blocked = sketch.parts.filter((part) => base.clips.some((clip) => clip.trackId === part.trackId && clip.start < songEnd && clipEnd(clip) > start));
       if (blocked.length) throw new Error(`Other clips are in the way on the ${blocked.map((part) => ROLE_NAMES[part.role]).join(", ")} track${blocked.length > 1 ? "s" : ""}. The song needs ${totalBars} bars from bar ${sketch.startBar}.`);
       const vocalTrack = vocals ? base.tracks.find((track) => !base.clips.some((clip) => clip.trackId === track.id) && !sketch.parts.some((part) => part.trackId === track.id)) : undefined;
-      if (vocals && !vocalTrack) throw new Error("The vocal melody needs one more empty track. Press Add track, or clear one.");
+      if (vocals && !vocalTrack) throw new Error(`The vocal melody needs one more empty track, and the project has the most tracks it can (${MAX_TRACKS}). Clear one first.`);
 
       const sketchId = `sg-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
       onStep("Planning the chorus and bridge");
@@ -1020,7 +1032,7 @@ export default function TimelineEditor() {
         }
       }
 
-      const latest = projectRef.current !== before ? strip(projectRef.current) : base;
+      const latest = projectRef.current !== before ? includeTracks(strip(projectRef.current), base) : base;
       const tracks: SongTrack[] = sketch.parts.map((part) => ({ role: part.role, trackId: part.trackId, instrument: instruments[part.role] ?? part.instrument }));
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
       const clips = buildSongClips({ tracks, verse, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
@@ -1465,9 +1477,37 @@ export default function TimelineEditor() {
                     </option>
                   ))}
                 </select>
+                {project.tracks.length > 1 && !project.clips.some((clip) => clip.trackId === track.id) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (armedId === track.id) setArmedId(project.tracks.find((item) => item.id !== track.id)?.id ?? armedId);
+                      apply((current) => removeTrack(current, track.id));
+                    }}
+                    aria-label={`Remove ${track.name}`}
+                    title="Remove this empty track"
+                    className="ml-auto rounded px-1.5 text-xs text-slate-500 hover:bg-white/10 hover:text-white"
+                  >
+                    ×
+                  </button>
+                )}
               </label>
             </div>
           ))}
+          <div className="flex h-10 items-center px-3">
+            <button
+              type="button"
+              onClick={() => apply((current) => addTrack(current))}
+              disabled={project.tracks.length >= MAX_TRACKS}
+              title={project.tracks.length >= MAX_TRACKS ? `Projects can have up to ${MAX_TRACKS} tracks` : undefined}
+              className="rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              + Add track
+            </button>
+            <span className="ml-2 text-[10px] text-slate-500">
+              {project.tracks.length} of {MAX_TRACKS}
+            </span>
+          </div>
         </div>
 
         <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-auto">
