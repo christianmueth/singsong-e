@@ -8,6 +8,8 @@ import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartV
 import SongPanel, { type SketchStep } from "@/components/timeline/SongPanel";
 import LyricsPanel from "@/components/timeline/LyricsPanel";
 import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
+import { transcribeClip } from "@/lib/timeline/transcribe";
+import { MAX_TRANSCRIBE_SECONDS, modeFor, toClipNotes } from "@/lib/timeline/transcribe-shared";
 import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
 import PianoRoll from "@/components/timeline/PianoRoll";
 import { AUTO, SKETCH_BARS, type Arrangement, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
@@ -479,6 +481,73 @@ export default function TimelineEditor() {
   // A running stem split stops when the editor closes.
   useEffect(() => () => cancelSplit(), []);
 
+  /**
+   * Turns audio clips into MIDI notes on a new track. "play": you hear the notes and the source track
+   * is muted (for humming a tune). "guide": the notes track is muted and is there for the AI to follow
+   * (for vocal and bass stems), while you keep hearing the audio.
+   */
+  const convertClips = useCallback(
+    async (clipIds: string[], purpose: "play" | "guide") => {
+      const projectId = projectIdRef.current;
+      let made = 0;
+      let lastId: string | null = null;
+      try {
+        for (const clipId of clipIds) {
+          const clip = projectRef.current.clips.find((item) => item.id === clipId);
+          const buffer = clip && !clip.midi ? engine.buffers.get(clip.bufferId) : undefined;
+          if (!clip || !buffer) continue;
+          if (clip.duration > MAX_TRANSCRIBE_SECONDS) {
+            toast.error(`"${clip.name}" is longer than 10 minutes. Cut it shorter to turn it into notes.`);
+            continue;
+          }
+          const sourceTrack = projectRef.current.tracks.find((track) => track.id === clip.trackId);
+          const mode = modeFor(`${sourceTrack?.name ?? ""} ${clip.name}`);
+          const raw = await transcribeClip(buffer, clip, mode, (text) => setBusy(`${clip.name}: ${text}`));
+          if (projectIdRef.current !== projectId) return;
+          const current = projectRef.current;
+          const notes = toClipNotes(raw, current.tempo, mode);
+          if (!notes.length) {
+            toast.message(`No clear notes were found in "${clip.name}".`);
+            continue;
+          }
+          const empty = current.tracks.find((track) => !current.clips.some((item) => item.trackId === track.id));
+          const trackId = freeTrackAt(current, clip.start, clip.duration, empty?.id);
+          if (!trackId) {
+            toast.error(`No track is free where "${clip.name}" plays. Press Add track, or clear one.`);
+            continue;
+          }
+          const instrument = mode === "bass" ? "fingerbass" : "piano";
+          const durationBeats = clip.duration / beatLength(current);
+          const midiClip: Clip = { ...createMidiClip(trackId, clip.start, clip.duration, instrument), name: `${clip.name} (notes)`, midi: { instrument, notes: notes.filter((note) => note.start < durationBeats) } };
+          const wasEmpty = !current.clips.some((item) => item.trackId === trackId);
+          apply((value) => {
+            let next = addClip(value, midiClip);
+            if (wasEmpty) next = updateTrack(next, trackId, { name: `${sourceTrack?.name && !/^Track \d+$/.test(sourceTrack.name) ? sourceTrack.name : clip.name} notes`.slice(0, 40), mute: purpose === "guide" });
+            if (purpose === "play" && sourceTrack) next = updateTrack(next, sourceTrack.id, { mute: true });
+            return next;
+          });
+          made += 1;
+          lastId = midiClip.id;
+        }
+      } catch (error) {
+        toast.error(`The notes couldn't be found. ${error instanceof Error ? error.message : ""}`.trim());
+        return;
+      } finally {
+        setBusy(null);
+      }
+      if (!made) return;
+      if (purpose === "guide") toast.success(`Turned ${made === 1 ? "it" : `${made} stems`} into notes on muted tracks. Generate a part and Start a song now follow them; unmute to hear them.`);
+      else {
+        toast.success("Turned into notes. The original track is muted: pick an instrument in the piano roll, or undo.");
+        setSelectedId(lastId);
+        setEditingId(lastId);
+      }
+    },
+    [apply, engine],
+  );
+  const convertRef = useRef(convertClips);
+  convertRef.current = convertClips;
+
   const splitToStems = useCallback(async () => {
     const clip = projectRef.current.clips.find((item) => item.id === selectedId);
     if (!clip || split) return;
@@ -513,13 +582,19 @@ export default function TimelineEditor() {
         toast.error(`The stems need ${stems.length} free tracks where the clip plays, and some were filled while splitting. Clear them and split again.`);
         return;
       }
+      const idsBefore = new Set(projectRef.current.clips.map((item) => item.id));
       const placed = placeStems(
         projectRef.current,
         clip,
         stems.map((stem) => ({ label: stem.label, bufferId: registerBuffer(stem.buffer), duration: stem.buffer.duration })),
       );
       if (placed) setHistory((value) => commit(value, placed));
-      toast.success(`Split into ${stems.map((stem) => stem.label.toLowerCase()).join(", ")}. The original track is muted so you hear the stems: unmute it any time, or undo.`);
+      // Offer to turn the vocal and bass stems into notes the AI can write around.
+      const guides = placed ? placed.clips.filter((item) => !idsBefore.has(item.id) && /vocal|bass/i.test(item.name)).map((item) => item.id) : [];
+      toast.success(`Split into ${stems.map((stem) => stem.label.toLowerCase()).join(", ")}. The original track is muted so you hear the stems: unmute it any time, or undo.`, {
+        duration: 12000,
+        action: guides.length ? { label: "Turn vocals and bass into notes", onClick: () => void convertRef.current(guides, "guide") } : undefined,
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") toast.message("Stem split cancelled.");
       else toast.error(`The stems couldn't be made. ${error instanceof Error ? error.message : ""}`.trim());
@@ -792,7 +867,12 @@ export default function TimelineEditor() {
       const emptyTracks = base.tracks.filter((track) => !base.clips.some((clip) => clip.trackId === track.id)).length;
       if (emptyTracks < 4) throw new Error(`A sketch needs four empty tracks and this project has ${emptyTracks}. Press Add track, start a new project, or clear some tracks.`);
       const sketchId = `sk-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
-      const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, sketchId });
+      // Music already in the project (audio, or notes such as converted vocals): keep its key and follow its notes.
+      const sketchStart = (startBar - 1) * barLength(base);
+      const existing = contextFor(base, sketchStart, SKETCH_BARS);
+      let heard: { key: string; chords: string[] } | null = null;
+      if (others) heard = await detectHarmony(startBar, SKETCH_BARS).catch(() => null);
+      const { plan } = await askAI<{ plan: SongPlan }>({ mode: "plan", prompt, beatsPerBar: base.beatsPerBar, bars: SKETCH_BARS, tempo: base.tempo, tempoLocked, key: heard?.key, chords: heard?.chords, sketchId });
       const written: { role: Role; instrument: InstrumentId; notes: MidiData["notes"] }[] = [];
       const skipped: string[] = [];
       for (const part of plan.parts) {
@@ -805,7 +885,7 @@ export default function TimelineEditor() {
           bars: SKETCH_BARS,
           key: plan.key,
           chords: plan.chords,
-          context: written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes })),
+          context: [...existing, ...written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes }))],
           sketchId,
         });
         if (notes?.length) written.push({ role: part.role, instrument: part.instrument, notes });
@@ -850,7 +930,7 @@ export default function TimelineEditor() {
       engine.seek(final, start);
       return { plan, skipped };
     },
-    [askAI, engine, writePart],
+    [askAI, contextFor, detectHarmony, engine, writePart],
   );
 
   /** Grows the sketch into intro, verses, choruses, a bridge and an outro; optionally with lyrics and a vocal melody. */
@@ -1293,6 +1373,15 @@ export default function TimelineEditor() {
           className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20 disabled:opacity-40"
         >
           Split into stems
+        </button>
+        <button
+          type="button"
+          onClick={() => selected && void convertClips([selected.id], /vocal|bass/i.test(selected.name) ? "guide" : "play")}
+          disabled={!selected || Boolean(selected.midi) || Boolean(busy) || recording}
+          title="Turn the selected audio (humming, singing, a bass line or a stem) into notes you can edit and play on any instrument"
+          className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20 disabled:opacity-40"
+        >
+          Convert to notes
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => { setGenerateForm(null); setSongOpen(true); }} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Start a song</button>

@@ -273,7 +273,7 @@ export function parseModelAnswer(text: string, request: PartRequest): PartResult
 
 export const SKETCH_BARS = 8;
 
-export type PlanRequest = { prompt: string; beatsPerBar: number; bars: number; tempo: number; tempoLocked: boolean };
+export type PlanRequest = { prompt: string; beatsPerBar: number; bars: number; tempo: number; tempoLocked: boolean; key?: string; chords?: string[] };
 export type SongPlan = {
   title: string;
   tempo: number;
@@ -298,6 +298,8 @@ export function parsePlanRequest(body: unknown): { ok: true; request: PlanReques
       bars: Math.round(clampNumber(raw.bars, 4, MAX_BARS, SKETCH_BARS)),
       tempo: Math.round(clampNumber(raw.tempo, 40, 240, 120)),
       tempoLocked: raw.tempoLocked === true,
+      key: cleanText(raw.key, 40) || undefined,
+      chords: Array.isArray(raw.chords) ? raw.chords.map((chord) => cleanText(chord, 12)).filter(Boolean).slice(0, MAX_BARS) : undefined,
     },
   };
 }
@@ -335,6 +337,7 @@ export function buildPlanMessages(request: PlanRequest) {
     "For each part give its `role`, the `instrument` id that best suits the style, and a `description`: one or two sentences a session player could follow (rhythm, register, energy).",
     `Instrument ids: ${instrumentMenu()}. Drums must use a drum kit; bass a bass instrument.`,
     request.tempoLocked ? `The tempo is fixed at ${request.tempo} BPM: return exactly that.` : "",
+    request.key ? `The project already has music in ${request.key}${request.chords?.length ? ` over the chords ${request.chords.join(" | ")}` : ""}: use that key${request.chords?.length ? " and those chords" : ""}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
