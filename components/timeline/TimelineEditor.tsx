@@ -13,6 +13,7 @@ import LyricsPanel from "@/components/timeline/LyricsPanel";
 import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
 import { transcribeClip } from "@/lib/timeline/transcribe";
 import { MAX_TRANSCRIBE_SECONDS, modeFor, toClipNotes } from "@/lib/timeline/transcribe-shared";
+import { detectDrumHits, drumBands, drumNotes, isDrumSource } from "@/lib/timeline/drum-detect";
 import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
 import { ROLE_MIX } from "@/lib/timeline/production";
 import PianoRoll from "@/components/timeline/PianoRoll";
@@ -542,11 +543,23 @@ export default function TimelineEditor() {
           }
           const sourceTrack = projectRef.current.tracks.find((track) => track.id === clip.trackId);
           const mode = modeFor(`${sourceTrack?.name ?? ""} ${clip.name}`);
-          const raw = await transcribeClip(buffer, clip, mode, (text) => setBusy(`${clip.name}: ${text}`));
-          if (projectIdRef.current !== projectId) return;
-          // Adds a track when none is free where the clip plays (up to the track limit).
-          const current = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, clip.start, clip.duration)));
-          const notes = toClipNotes(raw, current.tempo, mode);
+          // Drums have no pitch for the note detector to hear: they get the drum-hit detector.
+          const drums = isDrumSource(`${sourceTrack?.name ?? ""} ${clip.name}`);
+          let notes: ReturnType<typeof toClipNotes>;
+          let current: Project;
+          if (drums) {
+            setBusy(`${clip.name}: Listening for kick, snare and hi-hat`);
+            const hits = detectDrumHits(await drumBands(buffer, clip.offset, clip.duration));
+            if (projectIdRef.current !== projectId) return;
+            current = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, clip.start, clip.duration)));
+            notes = drumNotes(hits, current.tempo);
+          } else {
+            const raw = await transcribeClip(buffer, clip, mode, (text) => setBusy(`${clip.name}: ${text}`));
+            if (projectIdRef.current !== projectId) return;
+            // Adds a track when none is free where the clip plays (up to the track limit).
+            current = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, clip.start, clip.duration)));
+            notes = toClipNotes(raw, current.tempo, mode);
+          }
           if (!notes.length) {
             toast.message(`No clear notes were found in "${clip.name}".`);
             continue;
@@ -557,7 +570,7 @@ export default function TimelineEditor() {
             toast.error(`No track is free where "${clip.name}" plays, and the project has the most tracks it can (${MAX_TRACKS}). Clear one first.`);
             continue;
           }
-          const instrument = mode === "bass" ? "fingerbass" : "piano";
+          const instrument = drums ? "rdrums" : mode === "bass" ? "fingerbass" : "piano";
           const durationBeats = clip.duration / beatLength(current);
           const midiClip: Clip = { ...createMidiClip(trackId, clip.start, clip.duration, instrument), name: `${clip.name} (notes)`, midi: { instrument, notes: notes.filter((note) => note.start < durationBeats) } };
           const wasEmpty = !current.clips.some((item) => item.trackId === trackId);
