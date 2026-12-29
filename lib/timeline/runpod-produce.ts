@@ -14,10 +14,13 @@ import { buildAceStepXlWorkflow, runpodRunBody } from "./produce";
 export type RunpodConfig = { base: string; key: string };
 type Fetch = typeof fetch;
 
-/** RUNPOD_API_KEY and RUNPOD_ENDPOINT_ID, both required; RUNPOD_API_BASE only for local tests. */
-export function runpodConfig(env: Record<string, string | undefined> = process.env): RunpodConfig | null {
+/**
+ * RUNPOD_API_KEY and an endpoint id (RUNPOD_ENDPOINT_ID for "Produce it", RUNPOD_STEMS_ENDPOINT_ID
+ * for stem splitting), both required; RUNPOD_API_BASE only for local tests.
+ */
+export function runpodConfig(env: Record<string, string | undefined> = process.env, endpointVar = "RUNPOD_ENDPOINT_ID"): RunpodConfig | null {
   const key = env.RUNPOD_API_KEY?.trim().replace(/^bearer\s+/i, "");
-  const endpoint = env.RUNPOD_ENDPOINT_ID?.trim();
+  const endpoint = env[endpointVar]?.trim();
   if (!key || !endpoint || !/^[A-Za-z0-9_-]{4,64}$/.test(endpoint)) return null;
   const api = (env.RUNPOD_API_BASE?.trim() || "https://api.runpod.ai/v2").replace(/\/+$/, "");
   if (!/^https:\/\//.test(api) && !/^http:\/\/127\.0\.0\.1(:\d+)?(\/|$)/.test(api)) return null;
@@ -47,7 +50,12 @@ export class RunpodError extends Error {
 
 /** Submits one song; returns RunPod's job id. Throws RunpodError on any refusal. */
 export async function submitRunpodJob(config: RunpodConfig, workflow: ReturnType<typeof buildAceStepXlWorkflow>, fetcher: Fetch = fetch): Promise<string> {
-  const response = await call(fetcher, `${config.base}/run`, { method: "POST", headers: headers(config), body: JSON.stringify(runpodRunBody(workflow)) }, 20_000);
+  return submitRunpodBody(config, runpodRunBody(workflow), fetcher);
+}
+
+/** Submits any job body ({ input, policy }); returns RunPod's job id. Never retried. */
+export async function submitRunpodBody(config: RunpodConfig, body: { input: unknown; policy?: unknown }, fetcher: Fetch = fetch): Promise<string> {
+  const response = await call(fetcher, `${config.base}/run`, { method: "POST", headers: headers(config), body: JSON.stringify(body) }, 20_000);
   const data = (await response.json().catch(() => null)) as { id?: unknown; status?: unknown; error?: unknown } | null;
   if (!response.ok) throw new RunpodError(`run ${response.status}${typeof data?.error === "string" ? `: ${data.error.slice(0, 200)}` : ""}`, response.status);
   const id = typeof data?.id === "string" ? data.id : "";
@@ -61,6 +69,7 @@ export type RunpodJob = { id?: string; status?: string; delayTime?: number; exec
 export async function getRunpodJob(config: RunpodConfig, id: string, fetcher: Fetch = fetch): Promise<RunpodJob | null> {
   // A finished job carries the song itself (several MB of base64), so allow time to read it.
   const response = await call(fetcher, `${config.base}/status/${encodeURIComponent(id)}`, { headers: headers(config) }, 45_000);
+  // (Stem jobs return links, not audio, so their answers are small.)
   if (response.status === 404) return null;
   if (!response.ok) throw new RunpodError(`status ${response.status}`, response.status);
   return (await response.json()) as RunpodJob;

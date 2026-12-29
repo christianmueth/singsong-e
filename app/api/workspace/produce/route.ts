@@ -19,7 +19,7 @@ import {
   type ProduceState,
 } from "@/lib/timeline/produce";
 import { cancelRunpodJob, getRunpodJob, getRunpodWorkers, runpodConfig, RunpodError, submitRunpodJob, type RunpodConfig } from "@/lib/timeline/runpod-produce";
-import { produceLimits, produceStore } from "@/lib/timeline/produce-store";
+import { PRODUCE_FAMILY, produceLimits, produceStore } from "@/lib/timeline/produce-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -254,7 +254,7 @@ export async function POST(req: Request) {
   const parsed = parseProduceRequest(body);
   if (!parsed.ok) return fail(parsed.error, 400);
   const limits = produceLimits();
-  const reservation = await store().reserve(userId, svc.kind, limits);
+  const reservation = await store().reserve(userId, svc.kind, limits, PRODUCE_FAMILY);
   if (!reservation.ok) {
     if (reservation.reason === "user") return fail(`That's ${limits.perUser} produced songs today, the most for one day. Try again tomorrow.`, 429);
     if (reservation.reason === "everyone") return fail("Lots of songs are being produced today. Try again tomorrow.", 429);

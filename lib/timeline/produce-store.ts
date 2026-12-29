@@ -37,11 +37,26 @@ export type JobUpdate = Partial<Pick<JobRecord, "status" | "audioUrl" | "error" 
 
 export interface ProduceStore {
   readonly persistent: boolean;
-  reserve(userId: string, provider: string, limits: ProduceLimits): Promise<Reservation>;
+  /**
+   * Starts a job if the limits allow. Only jobs whose provider is in `family` count toward them
+   * (songs and stem splits have separate allowances); by default just `provider`.
+   */
+  reserve(userId: string, provider: string, limits: ProduceLimits, family?: string[]): Promise<Reservation>;
   attach(id: string, providerJobId: string): Promise<void>;
   release(id: string): Promise<void>;
   find(provider: string, providerJobId: string): Promise<JobRecord | null>;
+  get(id: string): Promise<JobRecord | null>;
   update(id: string, change: JobUpdate): Promise<void>;
+}
+
+/** The providers whose jobs count together toward the "Produce it" limits. */
+export const PRODUCE_FAMILY = ["runpod", "self", "fal"];
+export const STEMS_PROVIDER = "runpod-stems";
+
+/** Stem-splitting limits: STEMS_PER_DAY (10), STEMS_DAILY_CAP (200), STEMS_MAX_ACTIVE (3). */
+export function stemsLimits(env: Record<string, string | undefined> = process.env): ProduceLimits {
+  const base = produceLimits({ PRODUCE_PER_DAY: env.STEMS_PER_DAY ?? "10", PRODUCE_DAILY_CAP: env.STEMS_DAILY_CAP ?? "200", PRODUCE_MAX_ACTIVE: env.STEMS_MAX_ACTIVE ?? "3" });
+  return base;
 }
 
 /** Decides a reservation from the counts (shared by both stores, so they agree). */
@@ -65,9 +80,9 @@ export function memoryStore(now: () => number = Date.now): ProduceStore {
   const isActive = (job: JobRecord) => ACTIVE.includes(job.status) && now() - job.createdAt.getTime() < ACTIVE_MS;
   return {
     persistent: false,
-    async reserve(userId, provider, limits) {
+    async reserve(userId, provider, limits, family = [provider]) {
       prune();
-      const all = [...jobs.values()];
+      const all = [...jobs.values()].filter((job) => family.includes(job.provider));
       const mine = all.filter((job) => job.clerkUserId === userId);
       const verdict = decide({ mineToday: mine.length, everyoneToday: all.length, mineActive: mine.filter(isActive).length, everyoneActive: all.filter(isActive).length }, limits);
       if (verdict !== true) return { ok: false, reason: verdict };
@@ -85,6 +100,9 @@ export function memoryStore(now: () => number = Date.now): ProduceStore {
     async find(provider, providerJobId) {
       return [...jobs.values()].find((job) => job.provider === provider && job.providerJobId === providerJobId) ?? null;
     },
+    async get(id) {
+      return jobs.get(id) ?? null;
+    },
     async update(id, change) {
       const job = jobs.get(id);
       if (job) Object.assign(job, change);
@@ -96,17 +114,18 @@ export function memoryStore(now: () => number = Date.now): ProduceStore {
 export function prismaStore(client: typeof prisma = prisma, now: () => number = Date.now): ProduceStore {
   return {
     persistent: true,
-    async reserve(userId, provider, limits) {
+    async reserve(userId, provider, limits, family = [provider]) {
       try {
         return await client.$transaction(
           async (tx) => {
             const dayAgo = new Date(now() - DAY_MS);
             const activeSince = new Date(now() - ACTIVE_MS);
+            const kind = { provider: { in: family } };
             const [mineToday, everyoneToday, mineActive, everyoneActive] = await Promise.all([
-              tx.produceJob.count({ where: { clerkUserId: userId, createdAt: { gte: dayAgo } } }),
-              tx.produceJob.count({ where: { createdAt: { gte: dayAgo } } }),
-              tx.produceJob.count({ where: { clerkUserId: userId, status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
-              tx.produceJob.count({ where: { status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
+              tx.produceJob.count({ where: { ...kind, clerkUserId: userId, createdAt: { gte: dayAgo } } }),
+              tx.produceJob.count({ where: { ...kind, createdAt: { gte: dayAgo } } }),
+              tx.produceJob.count({ where: { ...kind, clerkUserId: userId, status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
+              tx.produceJob.count({ where: { ...kind, status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
             ]);
             const verdict = decide({ mineToday, everyoneToday, mineActive, everyoneActive }, limits);
             if (verdict !== true) return { ok: false, reason: verdict } as Reservation;
@@ -129,6 +148,9 @@ export function prismaStore(client: typeof prisma = prisma, now: () => number = 
     },
     async find(provider, providerJobId) {
       return client.produceJob.findUnique({ where: { provider_providerJobId: { provider, providerJobId } } });
+    },
+    async get(id) {
+      return client.produceJob.findUnique({ where: { id } });
     },
     async update(id, change) {
       await client.produceJob.update({ where: { id }, data: change });
@@ -159,10 +181,11 @@ export function fallbackStore(primary: ProduceStore | null, backup: ProduceStore
     get persistent() {
       return Boolean(primary) && !warned;
     },
-    reserve: (userId, provider, limits) => attempt((store) => store.reserve(userId, provider, limits)),
+    reserve: (userId, provider, limits, family) => attempt((store) => store.reserve(userId, provider, limits, family)),
     attach: (id, providerJobId) => attempt((store) => store.attach(id, providerJobId)),
     release: (id) => attempt((store) => store.release(id)),
     find: (provider, providerJobId) => attempt((store) => store.find(provider, providerJobId)),
+    get: (id) => attempt((store) => store.get(id)),
     update: (id, change) => attempt((store) => store.update(id, change)),
   };
 }

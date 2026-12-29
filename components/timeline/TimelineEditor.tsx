@@ -22,6 +22,7 @@ import { isDrumKit } from "@/lib/timeline/instruments";
 import { applySwing, nextStep, roleFromName, roleOf, type Role } from "@/lib/timeline/theory";
 import { chromaBySegment, estimateChords, estimateKey, parseChords } from "@/lib/timeline/harmony";
 import { createMidiClip, freeTrackAt, instrumentLabel } from "@/lib/timeline/midi";
+import { cancelCloudSplit, splitInCloud } from "@/lib/timeline/stems-cloud-client";
 import { cancelSplit, freeTracksFor, MAX_SPLIT_SECONDS, MODEL_MB, modelCached, placeStems, splitClipAudio, STEMS, type SplitStatus } from "@/lib/timeline/stems";
 import { deleteProject, lastProjectId, listProjects, loadProject, requestPersistence, saveAudio, saveProject, storageAvailable, type ProjectSummary } from "@/lib/timeline/storage";
 import {
@@ -66,6 +67,8 @@ const TRACK_H = 76;
 const HEADER_W = 236;
 const RULER_H = 30;
 const LATENCY_KEY = "singsong-e:timeline-latency-ms";
+/** Set once someone has agreed to clips being uploaded for cloud stem splitting. */
+const CLOUD_STEMS_OK = "singsong-e:cloud-stems-ok";
 
 type Drag =
   | { kind: "move" | "trim-start" | "trim-end" | "fade-in" | "fade-out"; clip: Clip; before: Project; x: number; laneTop: number }
@@ -520,7 +523,25 @@ export default function TimelineEditor() {
   }, [apply, selectedId]);
 
   // A running stem split stops when the editor closes.
-  useEffect(() => () => cancelSplit(), []);
+  useEffect(
+    () => () => {
+      cancelSplit();
+      cancelCloudSplit();
+    },
+    [],
+  );
+  // Whether stem splitting runs on a cloud GPU (set up on the server) instead of in this browser.
+  const [cloudStems, setCloudStems] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/workspace/stems")
+      .then((response) => response.json())
+      .then((data: { available?: boolean }) => live && setCloudStems(data.available === true))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   /**
    * Turns audio clips into MIDI notes on a new track. "play": you hear the notes and the source track
@@ -619,7 +640,24 @@ export default function TimelineEditor() {
       toast.error(`Splitting needs ${STEMS.length} free tracks where this clip plays, and there isn't room for them within ${MAX_TRACKS} tracks. Clear some tracks or move the clip first.`);
       return;
     }
-    if (
+    if (cloudStems) {
+      // Once per browser: say where the audio goes before the first upload.
+      const agreed = (() => {
+        try {
+          return localStorage.getItem(CLOUD_STEMS_OK) === "1";
+        } catch {
+          return false;
+        }
+      })();
+      if (!agreed) {
+        if (!window.confirm("Stem splitting runs Demucs, an open-source AI model, on a cloud GPU, so nothing heavy runs on this computer. The clip is uploaded to SingSong-E's storage for the split and deleted once the stems are in your studio. Continue?")) return;
+        try {
+          localStorage.setItem(CLOUD_STEMS_OK, "1");
+        } catch {
+          /* private mode: ask again next time */
+        }
+      }
+    } else if (
       !(await modelCached()) &&
       !window.confirm(`Stem splitting uses Demucs, an open-source AI model that runs on your own computer, so your music isn't uploaded. It downloads once (about ${MODEL_MB} MB) and then stays in this browser. Download it now?`)
     )
@@ -627,7 +665,17 @@ export default function TimelineEditor() {
     const projectId = projectIdRef.current;
     setSplit({ phase: "resampling" });
     try {
-      const stems = await splitClipAudio(buffer, clip, setSplit);
+      const stems = cloudStems
+        ? await splitInCloud(
+            buffer,
+            clip,
+            async (data) => {
+              await wake();
+              return engine.decode(data);
+            },
+            setSplit,
+          )
+        : await splitClipAudio(buffer, clip, setSplit);
       if (projectIdRef.current !== projectId) return;
       if (stems.length === 0) {
         toast.message("No sound was found in this clip to split.");
@@ -657,7 +705,7 @@ export default function TimelineEditor() {
     } finally {
       setSplit(null);
     }
-  }, [engine, registerBuffer, selectedId, split]);
+  }, [cloudStems, engine, registerBuffer, selectedId, split, wake]);
 
   /* ---------- MIDI ---------- */
 
@@ -1587,7 +1635,15 @@ export default function TimelineEditor() {
         </div>
       </div>
 
-      {split ? <SplitProgress status={split} onCancel={cancelSplit} /> : null}
+      {split ? (
+        <SplitProgress
+          status={split}
+          onCancel={() => {
+            cancelSplit();
+            cancelCloudSplit();
+          }}
+        />
+      ) : null}
 
       {/* Tracks */}
       <div className="flex">
@@ -1976,7 +2032,18 @@ function SplitProgress({ status, onCancel }: { status: SplitStatus; onCancel: ()
     const where = status.backend === "webgpu" ? " on your graphics card" : status.backend === "wasm" ? " on your processor (this can take a few minutes)" : "";
     label = status.total ? `Splitting into stems${where}: part ${status.done} of ${status.total}` : `Splitting into stems${where}…`;
     fraction = status.total ? status.done / status.total : null;
-  }
+  } else if (status.phase === "uploading") {
+    label = `Uploading the clip to the stem studio: ${mb(status.loaded)} of ${mb(status.total)} MB`;
+    fraction = status.total ? status.loaded / status.total : null;
+  } else if (status.phase === "cloud") {
+    const clock = `${Math.floor(status.seconds / 60)}:${String(status.seconds % 60).padStart(2, "0")}`;
+    label =
+      status.state === "initializing"
+        ? `Starting the stem studio, can take a minute or two (${clock})`
+        : status.state === "generating"
+          ? `Splitting into stems on a cloud GPU (${clock})`
+          : `Waiting for the stem studio (${clock})`;
+  } else if (status.phase === "fetching") label = "Bringing the stems into your studio…";
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-white/10 bg-teal-300/5 px-3 py-2 text-sm sm:px-4" role="status" aria-live="polite">
       <span className="text-teal-100">{label}</span>

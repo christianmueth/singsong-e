@@ -16,7 +16,11 @@ export const STEMS: { key: StemName; label: string }[] = [
 export type SplitStatus =
   | { phase: "download"; loaded: number; total: number }
   | { phase: "loading" | "preparing" | "resampling" }
-  | { phase: "separating"; done: number; total: number; backend: "webgpu" | "wasm" | null };
+  | { phase: "separating"; done: number; total: number; backend: "webgpu" | "wasm" | null }
+  // Splitting on a cloud GPU (see stems-cloud-client.ts):
+  | { phase: "uploading"; loaded: number; total: number }
+  | { phase: "cloud"; state: "queued" | "initializing" | "generating"; seconds: number }
+  | { phase: "fetching" };
 
 let worker: Worker | null = null;
 let jobId = 0;
@@ -47,6 +51,32 @@ async function toModelFormat(buffer: AudioBuffer, offset: number, duration: numb
   source.start(0, offset, duration);
   const rendered = await offline.startRendering();
   return { left: rendered.getChannelData(0).slice(), right: rendered.getChannelData(1).slice() };
+}
+
+/** The audible part of a clip as a 44.1 kHz stereo 16-bit WAV file, for the cloud stem splitter. */
+export async function clipAsWav(buffer: AudioBuffer, clip: Clip): Promise<Blob> {
+  const { left, right } = await toModelFormat(buffer, clip.offset, clip.duration);
+  const frames = left.length;
+  const out = new DataView(new ArrayBuffer(44 + frames * 4));
+  const text = (at: number, value: string) => [...value].forEach((char, index) => out.setUint8(at + index, char.charCodeAt(0)));
+  text(0, "RIFF");
+  out.setUint32(4, 36 + frames * 4, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  out.setUint32(16, 16, true);
+  out.setUint16(20, 1, true); // PCM
+  out.setUint16(22, 2, true); // stereo
+  out.setUint32(24, MODEL_RATE, true);
+  out.setUint32(28, MODEL_RATE * 4, true);
+  out.setUint16(32, 4, true);
+  out.setUint16(34, 16, true);
+  text(36, "data");
+  out.setUint32(40, frames * 4, true);
+  for (let i = 0, at = 44; i < frames; i += 1, at += 4) {
+    out.setInt16(at, Math.max(-32768, Math.min(32767, Math.round(left[i] * 32767))), true);
+    out.setInt16(at + 2, Math.max(-32768, Math.min(32767, Math.round(right[i] * 32767))), true);
+  }
+  return new Blob([out.buffer], { type: "audio/wav" });
 }
 
 /**
