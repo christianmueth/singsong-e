@@ -106,6 +106,25 @@ model ReasoningCandidate {
   @@index([runId, selected])
 }
 
+/// One "Produce it" request (SingSong-E): the daily and concurrent limits are counted from these,
+/// so they hold across server instances and restarts. Keyed by Clerk user id; no User row needed.
+model ProduceJob {
+  id            String   @id @default(cuid())
+  clerkUserId   String
+  provider      String
+  providerJobId String?
+  /// starting | queued | running | done | failed | cancelled
+  status        String   @default("starting")
+  audioUrl      String?
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([provider, providerJobId])
+  @@index([clerkUserId, createdAt])
+  @@index([createdAt])
+}
+
 model StudentState {
   id                        String   @id @default(cuid())
   userId                    String   @unique

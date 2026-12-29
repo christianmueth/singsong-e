@@ -1121,27 +1121,50 @@ export default function TimelineEditor() {
       const start = (sketch.startBar - 1) * bar;
       const songClips = before.clips.filter((clip) => sketch.clipIds.includes(clip.id));
       const instruments = [...new Set(songClips.flatMap((clip) => (clip.midi && clip.midi.instrument !== "choir" ? [instrumentLabel(clip.midi.instrument).replace(/\s*\((recorded|AI)\)/g, "")] : [])))];
-      onStep("Sending the song to the music model");
+      onStep("Sending the song to the music studio");
       const begin = await fetch("/api/workspace/produce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar) }),
       });
-      const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string } | null;
+      const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string; service?: string } | null;
       if (!job?.ok || !job.job) throw new Error(job?.error ?? "The music model couldn't be reached. Try again in a moment.");
+      const post = (mode: string) => fetch("/api/workspace/produce", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, job: job.job }) });
+      // A RunPod worker that has scaled to zero downloads the model first (a cold start): allow
+      // up to 25 minutes, inside RunPod's 30-minute limit for the job. Elsewhere 10 minutes.
+      const patience = (job.service === "runpod" ? 25 : 10) * 60 * 1000;
       const began = Date.now();
+      const clock = () => {
+        const seconds = Math.round((Date.now() - began) / 1000);
+        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      };
       let audioUrl = "";
+      let shown = "queued";
+      onStep(`Waiting for the music studio (${clock()})`);
       while (!audioUrl) {
-        if (Date.now() - began > 10 * 60 * 1000) throw new Error("The music model is taking too long. Try again later.");
+        if (Date.now() - began > patience) {
+          void post("cancel").catch(() => undefined);
+          throw new Error("The music studio is taking too long. Try again later.");
+        }
         await new Promise((resolve) => setTimeout(resolve, 4000));
-        const response = await fetch("/api/workspace/produce", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "status", job: job.job }) }).catch(() => null);
-        const state = (await response?.json().catch(() => null)) as { ok?: boolean; status?: string; audioUrl?: string; position?: number | null; error?: string } | null;
+        const response = await post("status").catch(() => null);
+        const state = (await response?.json().catch(() => null)) as { ok?: boolean; status?: string; audioUrl?: string; position?: number | null; error?: string; retrying?: boolean } | null;
         if (state && state.ok === false) throw new Error(state.error ?? "The music model stopped. Try again.");
-        if (state?.status === "failed") throw new Error("The music model couldn't produce this song. Try again.");
+        if (state?.status === "failed") throw new Error(state.error ?? "The music model couldn't produce this song. Try again.");
         if (state?.status === "done" && state.audioUrl) audioUrl = state.audioUrl;
-        else onStep(state?.status === "queued" ? `Waiting for the music model${state.position ? ` (${state.position} ahead)` : ""}` : `Producing the song (${Math.round((Date.now() - began) / 1000)} s)`);
+        else {
+          // A check that didn't get through keeps showing the last known state.
+          if (state?.status && !state.retrying) shown = state.status;
+          onStep(
+            shown === "initializing"
+              ? `Starting the music studio, can take a few minutes (${clock()})`
+              : shown === "generating" || shown === "running"
+                ? `Producing the song (${clock()})`
+                : `Waiting for the music studio${state?.position ? `, ${state.position} ahead` : ""} (${clock()})`,
+          );
+        }
       }
-      onStep("Downloading the song");
+      onStep("Bringing the song into your studio");
       const download = await fetch(audioUrl).catch(() => null);
       if (!download?.ok) throw new Error("The produced song couldn't be downloaded. Try again.");
       await wake();

@@ -7,6 +7,7 @@
     "dev:3001": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
+    "test:produce": "node --import tsx --test tests/produce-runpod.test.mts",
     "postinstall": "prisma generate",
     "reasoning:export:recovery": "node scripts/export-tutoring-recovery-dataset.mjs",
     "reasoning:export:shadow": "node scripts/export-adaptive-shadow-dataset.mjs",
@@ -69,6 +70,7 @@
     "playwright": "^1.56.1",
     "tailwindcss": "^4",
     "ts-node": "^10.9.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }
 }

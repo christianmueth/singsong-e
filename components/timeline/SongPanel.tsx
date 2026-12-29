@@ -220,7 +220,7 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
           {sketch.full && onProduce ? (
             <div className="mt-3 border-t border-white/10 pt-3">
               <p className="text-sm text-white">
-                Produce it: turn this song into finished audio{sketch.full === "vocals" ? " with a sung vocal" : ""}, made by ACE-Step, an open-source AI music model. It follows your song&apos;s style, tempo, key{sketch.full === "vocals" ? ", sections and lyrics" : " and sections"}, and plays its own performance of them. Takes a minute or two.
+                Produce it: turn this song into finished audio{sketch.full === "vocals" ? " with a sung vocal" : ""}, made by ACE-Step, an open-source AI music model. It follows your song&apos;s style, tempo, key{sketch.full === "vocals" ? ", sections and lyrics" : " and sections"}, and plays its own performance of them. Takes a minute or two, or a few minutes more when the music studio has to start up first.
               </p>
               <button type="button" disabled={busy} onClick={() => void produce()} className="mt-2 rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
                 {produceStep ? `${produceStep}…` : produced !== null ? "Produce it again" : "Produce it"}

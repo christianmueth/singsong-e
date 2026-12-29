@@ -3,9 +3,10 @@
  * that generates finished, mixed audio (instruments and a sung vocal) from a style description and
  * lyrics. The editable song stays as it is; the produced audio comes back as a new track.
  *
- * The model runs either on a server you run (the official ACE-Step API, ACESTEP_API_URL) or on
- * fal.ai's hosted copy of the same model (FAL_KEY). Pure functions here; the HTTP calls are in the
- * route.
+ * The model runs on a RunPod Serverless endpoint (RUNPOD_API_KEY + RUNPOD_ENDPOINT_ID, the ComfyUI
+ * ACE-Step 1.5 XL worker, billed only while a worker runs), on a server you run (the official
+ * ACE-Step API, ACESTEP_API_URL), or on fal.ai's hosted copy (FAL_KEY). Pure functions here; the
+ * HTTP calls are in runpod-produce.ts and the route.
  */
 
 export type ProduceRequest = {
@@ -158,13 +159,192 @@ export function aceFields(request: ProduceRequest, caption: string) {
   };
 }
 
+export type ProduceService = "runpod" | "fal" | "self";
+
 /** A job id the browser can hand back: which service, and that service's id for the job. */
-export function jobToken(kind: "fal" | "self", id: string) {
+export function jobToken(kind: ProduceService, id: string) {
   return `${kind}:${id}`;
 }
 
-export function readJobToken(value: unknown): { kind: "fal" | "self"; id: string } | null {
+export function readJobToken(value: unknown): { kind: ProduceService; id: string } | null {
   if (typeof value !== "string") return null;
-  const match = /^(fal|self):([\w-]{6,100})$/.exec(value);
-  return match ? { kind: match[1] as "fal" | "self", id: match[2] } : null;
+  const match = /^(runpod|fal|self):([\w-]{6,100})$/.exec(value);
+  return match ? { kind: match[1] as ProduceService, id: match[2] } : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// RunPod Serverless: the "ComfyUI ACE-Step 1.5 XL" worker (RyoheiTanaka/runpod-template-acestep15xl,
+// v0.4.7). It runs a ComfyUI workflow in API format and returns the files it saved as base64.
+// ---------------------------------------------------------------------------------------------
+
+/** The keys ComfyUI's ACE-Step 1.5 text encoder accepts (anything else fails validation). */
+const COMFY_ROOTS = ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"];
+const ENHARMONIC: Record<string, string> = { Cb: "B", Fb: "E", "E#": "F", "B#": "C" };
+export const COMFY_DEFAULT_KEY = "C major";
+
+/** "A minor" → "A minor", "f# maj" → "F# major", "Cb major" → "B major"; "C major" if it can't be read. */
+export function comfyKeyscale(key: string): string {
+  const ace = aceKey(key);
+  if (!ace) return COMFY_DEFAULT_KEY;
+  const [root, quality] = ace.split(" ");
+  const named = ENHARMONIC[root] ?? root;
+  return COMFY_ROOTS.includes(named) ? `${named} ${quality.toLowerCase()}` : COMFY_DEFAULT_KEY;
+}
+
+/** ComfyUI's time-signature choices are "2", "3", "4" and "6". */
+export function comfyTimeSignature(beatsPerBar: number): "2" | "3" | "4" | "6" {
+  return beatsPerBar === 2 ? "2" : beatsPerBar === 3 ? "3" : beatsPerBar === 6 ? "6" : "4";
+}
+
+/** The workflow's style tags: the caption, marked instrumental when there is no vocal. */
+export function comfyTags(caption: string, vocals: boolean): string {
+  const tags = caption.replace(/\s+/g, " ").trim();
+  if (vocals || /\binstrumental\b/i.test(tags)) return tags.slice(0, 512);
+  return `${tags.slice(0, 496)}${tags ? ", " : ""}instrumental`;
+}
+
+/**
+ * The official "ACE-Step 1.5 XL Turbo: Text to Music" graph, exactly as the worker's own Hub test
+ * runs it (.runpod/tests.json at v0.4.7), with the song's values filled in: style tags, lyrics,
+ * tempo, length, meter and key. Turbo samples in 8 steps with cfg 1; those settings are unchanged.
+ */
+export function buildAceStepXlWorkflow(request: ProduceRequest, caption: string, seed: number) {
+  const seconds = request.duration;
+  const safeSeed = Number.isSafeInteger(seed) && seed >= 0 ? seed : 0;
+  return {
+    "1": { class_type: "UNETLoader", inputs: { unet_name: "acestep_v1.5_xl_turbo_bf16.safetensors", weight_dtype: "default" } },
+    "2": { class_type: "VAELoader", inputs: { vae_name: "ace_1.5_vae.safetensors" } },
+    "3": { class_type: "DualCLIPLoader", inputs: { clip_name1: "qwen_0.6b_ace15.safetensors", clip_name2: "qwen_4b_ace15.safetensors", type: "ace", device: "default" } },
+    "4": { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3 } },
+    "5": {
+      class_type: "TextEncodeAceStepAudio1.5",
+      inputs: {
+        clip: ["3", 0],
+        tags: comfyTags(caption, request.vocals),
+        // The official workflow leaves lyrics empty for an instrumental.
+        lyrics: request.vocals ? aceLyrics(request.lyrics, true).replace(/^\[Instrumental\]$/, "") : "",
+        seed: safeSeed,
+        bpm: Math.round(Math.min(300, Math.max(10, request.tempo))),
+        duration: seconds,
+        timesignature: comfyTimeSignature(request.beatsPerBar),
+        language: "en",
+        keyscale: comfyKeyscale(request.key),
+        generate_audio_codes: true,
+        cfg_scale: 2.0,
+        temperature: 0.85,
+        top_p: 0.9,
+        top_k: 0,
+        min_p: 0.0,
+      },
+    },
+    "6": { class_type: "ConditioningZeroOut", inputs: { conditioning: ["5", 0] } },
+    "7": { class_type: "EmptyAceStep1.5LatentAudio", inputs: { seconds, batch_size: 1 } },
+    "8": {
+      class_type: "KSampler",
+      inputs: { model: ["4", 0], positive: ["5", 0], negative: ["6", 0], latent_image: ["7", 0], seed: safeSeed, steps: 8, cfg: 1, sampler_name: "euler", scheduler: "simple", denoise: 1 },
+    },
+    "9": { class_type: "VAEDecodeAudio", inputs: { samples: ["8", 0], vae: ["2", 0] } },
+    "10": { class_type: "SaveAudioMP3", inputs: { audio: ["9", 0], filename_prefix: "audio/singsong", quality: "V0" } },
+  };
+}
+
+/** RunPod's job policy: give up on a job nobody picked up, and on one that runs far too long. */
+export const RUNPOD_POLICY = {
+  /** Milliseconds a worker may spend on the job (model loading on a cold worker included). */
+  executionTimeout: 15 * 60 * 1000,
+  /** Milliseconds the job lives from submission, waiting included; then RunPod drops it. */
+  ttl: 30 * 60 * 1000,
+} as const;
+
+/** The body for POST /v2/{endpoint}/run. */
+export function runpodRunBody(workflow: ReturnType<typeof buildAceStepXlWorkflow>) {
+  return { input: { workflow }, policy: { ...RUNPOD_POLICY } };
+}
+
+/** What the studio shows: waiting in line, a worker starting up, the song being made, done, failed. */
+export type ProduceState = "queued" | "initializing" | "generating" | "done" | "failed";
+
+type RunpodWorkers = { idle?: number; ready?: number; running?: number; initializing?: number; throttled?: number; unhealthy?: number };
+
+/**
+ * A RunPod job's status in the studio's terms. While a job waits in the queue, the endpoint's
+ * worker counts (GET /health, a plain read that starts nothing) tell whether a worker is starting
+ * up for it (a cold start, which downloads the model) or every worker is busy.
+ */
+export function runpodState(status: unknown, workers?: RunpodWorkers | null): ProduceState {
+  switch (status) {
+    case "COMPLETED":
+      return "done";
+    case "IN_PROGRESS":
+      return "generating";
+    case "IN_QUEUE":
+      if (!workers) return "queued";
+      if ((workers.initializing ?? 0) > 0) return "initializing";
+      // No worker at all yet: RunPod is about to start one.
+      if ((workers.idle ?? 0) + (workers.ready ?? 0) + (workers.running ?? 0) === 0) return "initializing";
+      return "queued";
+    case "FAILED":
+    case "CANCELLED":
+    case "TIMED_OUT":
+      return "failed";
+    default:
+      // Unknown and transitional states are treated as waiting; the browser asks again.
+      return "queued";
+  }
+}
+
+/** A plain-words reason for a failed RunPod job, for the person and for the server log. */
+export function runpodFailure(job: { status?: unknown; error?: unknown; output?: unknown }): string {
+  if (job.status === "CANCELLED") return "The song was cancelled.";
+  if (job.status === "TIMED_OUT") return "The music studio took too long to start. Try again in a few minutes.";
+  const output = job.output as { error?: unknown } | undefined;
+  const detail = typeof job.error === "string" ? job.error : typeof output?.error === "string" ? output.error : "";
+  if (/did not respond within/i.test(detail)) return "The music studio didn't start in time. Try again in a few minutes.";
+  if (/rejected the workflow/i.test(detail)) return "The music model didn't accept this song's settings. Try again, or change the song a little.";
+  if (/out of memory|CUDA/i.test(detail)) return "The music studio ran out of memory on this song. Try a shorter song.";
+  return "The music model couldn't produce this song. Try again.";
+}
+
+/** Largest produced file accepted (bytes). A ten-minute MP3 at V0 is about 20 MB. */
+export const PRODUCE_MAX_AUDIO_BYTES = 40 * 1024 * 1024;
+
+export type RunpodAudio = { ok: true; bytes: Uint8Array; filename: string; contentType: string } | { ok: false; error: string; detail: string };
+
+/** Reads an MP3 file's bytes; anything that doesn't look like MP3 audio is refused. */
+function looksLikeMp3(bytes: Uint8Array) {
+  if (bytes.length < 4) return false;
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true; // "ID3" tag
+  return bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0; // MPEG frame sync
+}
+
+/**
+ * The produced song from a COMPLETED job's output: the worker returns
+ * { files: [{ kind: "audio", filename, size_bytes, data: <base64> }] }, or { error } when the
+ * workflow failed. A file too large to inline comes back with an error and no data.
+ */
+export function readRunpodAudio(output: unknown): RunpodAudio {
+  if (!output || typeof output !== "object") return { ok: false, error: "The music model returned nothing.", detail: "empty output" };
+  const out = output as { error?: unknown; files?: unknown };
+  if (typeof out.error === "string" && out.error) return { ok: false, error: runpodFailure({ output: out }), detail: out.error.slice(0, 500) };
+  const files = Array.isArray(out.files) ? (out.files as Record<string, unknown>[]) : [];
+  const audio = files.filter((file) => file && typeof file === "object" && (file.kind === "audio" || /\.(mp3|flac|wav|opus)$/i.test(String(file.filename ?? ""))));
+  const usable = audio.find((file) => typeof file.data === "string" && file.data.length > 0);
+  if (!usable) {
+    const tooBig = audio.find((file) => typeof file.error === "string" && /exceeds/i.test(String(file.error)));
+    if (tooBig) return { ok: false, error: "The produced song was too large to send back. Try a shorter song.", detail: String(tooBig.error).slice(0, 300) };
+    const broken = audio.find((file) => typeof file.error === "string");
+    return { ok: false, error: "The music model finished but returned no audio. Try again.", detail: broken ? String(broken.error).slice(0, 300) : `files: ${files.length}` };
+  }
+  const data = String(usable.data);
+  // Base64 is 4 characters per 3 bytes: refuse oversized answers before decoding them.
+  if (data.length > Math.ceil(PRODUCE_MAX_AUDIO_BYTES / 3) * 4) return { ok: false, error: "The produced song was too large. Try a shorter song.", detail: `base64 length ${data.length}` };
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return { ok: false, error: "The music model returned unreadable audio. Try again.", detail: "not base64" };
+  const bytes = Uint8Array.from(Buffer.from(data, "base64"));
+  const filename = String(usable.filename ?? "song.mp3");
+  if (/\.mp3$/i.test(filename) || !/\.\w+$/.test(filename)) {
+    if (!looksLikeMp3(bytes)) return { ok: false, error: "The music model returned unreadable audio. Try again.", detail: "not mp3" };
+    return { ok: true, bytes, filename, contentType: "audio/mpeg" };
+  }
+  const type = /\.flac$/i.test(filename) ? "audio/flac" : /\.wav$/i.test(filename) ? "audio/wav" : "audio/ogg";
+  return { ok: true, bytes, filename, contentType: type };
 }
