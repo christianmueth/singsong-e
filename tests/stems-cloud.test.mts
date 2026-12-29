@@ -45,8 +45,20 @@ test("config needs the RunPod key, the stems endpoint and the Blob token", () =>
   assert.equal(cloud.stemsConfig({ ...env, RUNPOD_STEMS_ENDPOINT_ID: undefined }), null);
   assert.equal(cloud.stemsConfig({ ...env, RUNPOD_API_KEY: undefined }), null);
   assert.equal(cloud.stemsConfig({ ...env, BLOB_READ_WRITE_TOKEN: "nonsense" }), null);
-  // The song endpoint is a different setting: it doesn't switch stems on.
-  assert.equal(cloud.stemsConfig({ RUNPOD_API_KEY: "k", RUNPOD_ENDPOINT_ID: "abcd1234", BLOB_READ_WRITE_TOKEN: BLOB }), null);
+  // The song endpoint is a different setting: it doesn't switch stems on by itself...
+  const song = { RUNPOD_API_KEY: "k", RUNPOD_ENDPOINT_ID: "song1234", BLOB_READ_WRITE_TOKEN: BLOB };
+  assert.equal(cloud.stemsConfig(song), null);
+  // ...only when it runs the combined studio worker and that's said.
+  assert.equal(cloud.stemsConfig({ ...song, RUNPOD_STEMS_SHARED: "1" })?.runpod.base, "https://api.runpod.ai/v2/song1234");
+  assert.equal(cloud.stemsConfig({ ...song, RUNPOD_STEMS_SHARED: "true" })?.runpod.base, "https://api.runpod.ai/v2/song1234");
+  assert.equal(cloud.stemsConfig({ ...song, RUNPOD_STEMS_SHARED: "0" }), null);
+  // An endpoint of its own wins.
+  assert.equal(cloud.stemsConfig({ ...env, RUNPOD_ENDPOINT_ID: "song1234", RUNPOD_STEMS_SHARED: "1" })?.runpod.base, "https://api.runpod.ai/v2/abcd1234");
+});
+
+test("a shared endpoint still on the song-only worker gets a plain explanation", () => {
+  const read = cloud.readStemsOutput({ status: "ready", comfyui: { system: {} }, usage: "POST {...}" }, "store123");
+  assert.ok(!read.ok && /doesn't have the stem splitter/.test(read.error));
 });
 
 test("only links into this app's own store are accepted", () => {
@@ -68,6 +80,7 @@ test("each split gets its own paths, and the job body carries one upload target 
   assert.equal(paths.outputs.drums, "stems-out/1234abcd5678/drums.mp3");
   const outputs = Object.fromEntries(cloud.CLOUD_STEMS.map((stem) => [stem, { pathname: paths.outputs[stem], token: `vercel_blob_client_store123_${stem}` }])) as never;
   const body = cloud.stemsJobBody(`${HOST}/${paths.input}`, outputs);
+  assert.equal(body.input.task, "stems");
   assert.equal(body.input.audio_url, `${HOST}/${paths.input}`);
   assert.equal(body.input.model, "htdemucs");
   assert.equal(body.input.bitrate, 192);

@@ -2039,7 +2039,7 @@ function SplitProgress({ status, onCancel }: { status: SplitStatus; onCancel: ()
     const clock = `${Math.floor(status.seconds / 60)}:${String(status.seconds % 60).padStart(2, "0")}`;
     label =
       status.state === "initializing"
-        ? `Starting the stem studio, can take a minute or two (${clock})`
+        ? `Starting the stem studio, can take a few minutes (${clock})`
         : status.state === "generating"
           ? `Splitting into stems on a cloud GPU (${clock})`
           : `Waiting for the stem studio (${clock})`;

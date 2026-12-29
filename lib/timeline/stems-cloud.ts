@@ -23,9 +23,12 @@ export const STEMS_POLICY = { executionTimeout: 10 * 60 * 1000, ttl: 30 * 60 * 1
 
 export type StemsConfig = { runpod: RunpodConfig; blobToken: string; storeId: string };
 
-/** RUNPOD_API_KEY + RUNPOD_STEMS_ENDPOINT_ID + BLOB_READ_WRITE_TOKEN, all required. */
+/** RUNPOD_API_KEY + (RUNPOD_STEMS_ENDPOINT_ID, or RUNPOD_STEMS_SHARED=1 with RUNPOD_ENDPOINT_ID) + BLOB_READ_WRITE_TOKEN. */
 export function stemsConfig(env: Record<string, string | undefined> = process.env): StemsConfig | null {
-  const runpod = runpodConfig(env, "RUNPOD_STEMS_ENDPOINT_ID");
+  // Its own endpoint, or (RUNPOD_STEMS_SHARED=1) the song endpoint running the combined studio
+  // worker (runpod/studio-worker), which does both jobs.
+  const shared = /^(1|true|yes)$/i.test(env.RUNPOD_STEMS_SHARED?.trim() ?? "");
+  const runpod = runpodConfig(env, "RUNPOD_STEMS_ENDPOINT_ID") ?? (shared ? runpodConfig(env, "RUNPOD_ENDPOINT_ID") : null);
   const blobToken = env.BLOB_READ_WRITE_TOKEN?.trim();
   // A read-write token looks like vercel_blob_rw_<storeId>_<secret>.
   const storeId = blobToken?.split("_")[3];
@@ -64,7 +67,8 @@ export function stemPaths(id: string) {
 
 /** The RunPod job body: the clip's link, the model, and one signed upload target per stem. */
 export function stemsJobBody(inputUrl: string, outputs: Record<CloudStem, { pathname: string; token: string }>, model: "htdemucs" | "htdemucs_ft" = "htdemucs") {
-  return { input: { audio_url: inputUrl, model, bitrate: 192, outputs }, policy: { ...STEMS_POLICY } };
+  // "task" lets the combined studio worker tell a split from a song; the stems-only worker ignores it.
+  return { input: { task: "stems" as const, audio_url: inputUrl, model, bitrate: 192, outputs }, policy: { ...STEMS_POLICY } };
 }
 
 export type CloudStemResult = { name: CloudStem; url: string; peak: number };
@@ -78,6 +82,11 @@ export function readStemsOutput(output: unknown, storeId: string, expected?: Rec
   if (!output || typeof output !== "object") return { ok: false, error: "The stem studio returned nothing. Try again.", detail: "empty output" };
   const out = output as { error?: unknown; stems?: unknown; seconds?: unknown };
   if (typeof out.error === "string" && out.error) return { ok: false, error: stemsFailure(out.error), detail: out.error.slice(0, 500) };
+  // The song-only worker answers anything without a workflow with its status: the endpoint
+  // was shared before it was switched to the combined image.
+  if ("comfyui" in out && !("stems" in out)) {
+    return { ok: false, error: "The music studio on RunPod doesn't have the stem splitter yet. Switch its endpoint to the SingSong studio image.", detail: "song-only worker" };
+  }
   const stems = out.stems && typeof out.stems === "object" ? (out.stems as Record<string, { url?: unknown; peak?: unknown }>) : null;
   if (!stems) return { ok: false, error: "The stem studio returned no stems. Try again.", detail: "no stems" };
   const results: CloudStemResult[] = [];
