@@ -63,12 +63,17 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
     try {
       const done = await onFullSong(vocals, setSongStep);
       setSongDone({ bars: done.bars, skipped: done.skipped, vocals });
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The song couldn't be written.");
+      return false;
     } finally {
       setSongStep(null);
     }
   };
+  // With "Full song" chosen and the music model set up, the main button is "Produce it": it writes
+  // the song (the plan, parts and lyrics the model follows) and then produces it, in one click.
+  const oneClick = length === "full" && Boolean(onProduce);
   const sectionRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -85,6 +90,7 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
     setError("");
     setResult(null);
     setSongDone(null);
+    setProduced(null);
     setStep("plan");
     let written = false;
     try {
@@ -96,7 +102,10 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
       setStep(null);
     }
     // "Full song" chosen up front: the sketch becomes the verse and the rest is written straight on.
-    if (written && length === "full") await fullSong();
+    if (written && length === "full") {
+      const full = await fullSong();
+      if (full && oneClick) await produce();
+    }
   };
 
   const stepIndex = step ? STEPS.findIndex((item) => item.id === step) : -1;
@@ -148,7 +157,21 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
           className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-slate-500"
         />
         <button type="submit" disabled={busy} className="rounded-full bg-teal-300 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
-          {step || songStep ? "Writing…" : length === "full" ? (result ? "Write another song" : "Write the song") : result ? "Try another sketch" : "Write the sketch"}
+          {step || songStep
+            ? "Writing the song…"
+            : produceStep
+              ? `${produceStep}…`
+              : oneClick
+                ? result
+                  ? "Produce another song"
+                  : "Produce it"
+                : length === "full"
+                  ? result
+                    ? "Write another song"
+                    : "Write the song"
+                  : result
+                    ? "Try another sketch"
+                    : "Write the sketch"}
         </button>
       </form>
       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -223,7 +246,7 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
                 Produce it: turn this song into finished audio{sketch.full === "vocals" ? " with a sung vocal" : ""}, made by ACE-Step, an open-source AI music model. It follows your song&apos;s style, tempo, key{sketch.full === "vocals" ? ", sections and lyrics" : " and sections"}, and plays its own performance of them. Takes a minute or two, or a few minutes more when the music studio has to start up first.
               </p>
               <button type="button" disabled={busy} onClick={() => void produce()} className="mt-2 rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
-                {produceStep ? `${produceStep}…` : produced !== null ? "Produce it again" : "Produce it"}
+                {produceStep ? `${produceStep}…` : produced !== null ? "Produce it again" : "Produce this song"}
               </button>
               {produced !== null ? (
                 <p className="mt-2 text-teal-100">
