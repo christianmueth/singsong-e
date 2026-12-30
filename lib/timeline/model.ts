@@ -60,7 +60,8 @@ export type Project = {
 };
 
 export type SketchInfo = {
-  plan: { title: string; tempo: number; key: string; chords: string[]; feel: string; beatsPerBar?: number };
+  /** `style`: the style sheet the parts follow; `prompt`: the person's own description of the song. */
+  plan: { title: string; tempo: number; key: string; chords: string[]; feel: string; beatsPerBar?: number; style?: string; prompt?: string };
   startBar: number;
   /** The four sketch parts as written, with the track each went on. */
   parts: { role: "drums" | "bass" | "chords" | "melody"; instrument: InstrumentId; trackId: string; notes: Note[] }[];

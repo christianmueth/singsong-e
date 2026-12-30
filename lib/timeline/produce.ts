@@ -23,7 +23,44 @@ export type ProduceRequest = {
   lyrics: string;
   /** Seconds. */
   duration: number;
+  /** The person's own description of the song ("a song that sounds like ..."), when known. */
+  description?: string;
+  /** The style sheet the song's parts were written to (groove, harmony, signature sounds, era). */
+  style?: string;
+  /** Set on the server: an instrumental's sections as suggested with its caption (else the default layout). */
+  structure?: string[] | null;
 };
+
+/** An instrumental song's sections for the model, with energy marks, as the studio arranges it. */
+export const INSTRUMENTAL_STRUCTURE = [
+  "[Intro - atmospheric]",
+  "[Verse - low energy]",
+  "[Chorus - high energy]",
+  "[Verse - building energy]",
+  "[Chorus - high energy]",
+  "[Breakdown]",
+  "[Build]",
+  "[Chorus - explosive]",
+  "[Outro - fade out]",
+];
+
+/**
+ * The model's suggested sections for an instrumental (for example a guitar solo for rock, a build and
+ * drop for dance music), kept only if each is a plain [Section] or [Section - one modifier] tag.
+ */
+export function cleanStructure(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const tags = value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .map((item) => (/^\[.*\]$/.test(item) ? item : `[${item}]`))
+    .filter((item) => /^\[[A-Za-z][A-Za-z0-9 '&/]{0,30}( - [A-Za-z][A-Za-z0-9 '&/]{0,30})?\]$/.test(item));
+  return tags.length >= 5 && tags.length <= 14 && tags.length === value.length ? tags : null;
+}
+
+/** An instrumental's "lyrics": its section tags alone, one block each, so the music moves through sections. */
+export function instrumentalLyrics(structure?: string[] | null): string {
+  return (structure?.length ? structure : INSTRUMENTAL_STRUCTURE).join("\n\n");
+}
 
 export const PRODUCE_MIN_SECONDS = 10;
 export const PRODUCE_MAX_SECONDS = 600;
@@ -49,6 +86,8 @@ export function parseProduceRequest(body: unknown): { ok: true; request: Produce
       vocals,
       lyrics,
       duration: Math.round(clamp(raw.duration, PRODUCE_MIN_SECONDS, PRODUCE_MAX_SECONDS, 120)),
+      description: clean(raw.description, 300) || undefined,
+      style: clean(raw.style, 600) || undefined,
     },
   };
 }
@@ -64,20 +103,31 @@ export function aceKey(key: string): string {
 
 /**
  * The lyrics in ACE-Step's format: lower-case section tags ([verse], [chorus], [bridge]), with an
- * intro and outro around them. The title line before the first section is dropped. Pure music is
- * "[Instrumental]".
+ * intro and outro around them. The title line before the first section is dropped. Each section
+ * carries an energy mark so the song moves instead of staying at one level: the second verse
+ * builds, choruses are high energy, the last one explosive, and the bridge drops back. Pure music
+ * is "[Instrumental]".
  */
 export function aceLyrics(lyrics: string, vocals: boolean): string {
   if (!vocals || !lyrics.trim()) return "[Instrumental]";
+  const kindOf = (name: string) => (/chorus/.test(name) && !/pre/.test(name) ? "chorus" : /bridge/.test(name) ? "bridge" : /pre/.test(name) ? "pre-chorus" : /outro/.test(name) ? "outro" : /intro/.test(name) ? "intro" : "verse");
+  const headings = lyrics.split(/\r?\n/).map((line) => /^\s*\[([^\]]+)\]\s*$/.exec(line)?.[1].toLowerCase()).filter((name): name is string => Boolean(name));
+  const choruses = headings.filter((name) => kindOf(name) === "chorus").length;
   const out: string[] = ["[intro]", ""];
   let started = false;
+  let verses = 0;
+  let chorus = 0;
   for (const line of lyrics.split(/\r?\n/)) {
     const heading = /^\s*\[([^\]]+)\]\s*$/.exec(line);
     if (heading) {
-      const name = heading[1].toLowerCase();
-      const tag = /chorus/.test(name) ? "chorus" : /bridge/.test(name) ? "bridge" : /pre/.test(name) ? "pre-chorus" : /outro/.test(name) ? "outro" : /intro/.test(name) ? "intro" : "verse";
+      const kind = kindOf(heading[1].toLowerCase());
+      let mark = "";
+      if (kind === "verse") mark = verses++ > 0 ? " - building energy" : "";
+      else if (kind === "chorus") mark = ++chorus === choruses && choruses > 1 ? " - explosive" : " - high energy";
+      else if (kind === "bridge") mark = " - low energy";
+      else if (kind === "pre-chorus") mark = " - building energy";
       if (started) out.push("");
-      out.push(`[${tag}]`);
+      out.push(`[${kind}${mark}]`);
       started = true;
       continue;
     }
@@ -95,18 +145,23 @@ export function aceLyrics(lyrics: string, vocals: boolean): string {
  */
 export function captionMessages(request: ProduceRequest) {
   const system = [
-    "You write the style caption for an AI music model that produces finished, mixed songs.",
-    "Return JSON with `caption`: one comma-separated description of at most 60 words covering genre and sub-genre, the main instruments, " +
-      (request.vocals ? "the lead vocal (for example 'warm breathy female pop vocal' or 'gritty male rock vocal'), " : "") +
-      "mood, energy and the production (for example 'polished modern pop production, wide stereo, punchy drums').",
-    "Never name a real artist, band, producer or song, even if the description mentions one: describe the sound in words instead.",
-    request.vocals ? "" : "The song is instrumental: no vocals.",
+    "You write the style caption for an AI music model that produces finished, mixed songs. The caption is what most shapes the result, and specific words beat vague ones: write it like a producer describing a real record in this genre to the band and engineer.",
+    "Return JSON with `caption`: one comma-separated description of 40-70 words covering, in this order: the sub-genre and its era (for example 'late-1970s hard rock' or '2010s neo-soul'); the core instruments with how they are played and their tone (for example 'crunchy overdriven rhythm guitar riffs', 'tight punchy acoustic drums with a driving straight-eighth hi-hat', 'syncopated slap bass', 'warm Rhodes chords'); the groove and time feel (straight, swung, shuffled, half-time, four-on-the-floor); " +
+      (request.vocals ? "the lead vocal (for example 'gritty male rock vocal, belted chorus' or 'warm breathy female vocal, stacked harmonies'); " : "") +
+      "mood and energy; the production and mix texture (for example 'raw live-room sound', 'tape-saturated', 'wide polished modern mix'); and the arrangement arc (for example 'sparse intro, verses building into big anthemic choruses, a breakdown bridge, a guitar solo'), so the song is dynamic and develops instead of looping.",
+    "If the description names an artist, band or song, translate it into the sound that defines it: the sub-genre, era, instruments and playing techniques, groove, vocal style and production. Never write the name itself, of any real artist, band, producer or song.",
+    "Don't put the tempo or key in the caption (they are set separately), don't combine conflicting styles, and don't lean on empty words like 'professional' or 'high quality'.",
+    request.vocals
+      ? ""
+      : "The song is instrumental: no vocals. Also return `structure`: the song's sections in order as tags for the model, 7 to 11 of them, each '[Section]' or '[Section - one modifier]', following this layout: intro, verse, chorus, verse, chorus, bridge, last chorus, outro. Choose sections and modifiers the genre really uses: for example '[Guitar Solo - expressive]' or '[Breakdown]' for rock, '[Build]' and '[Drop - explosive]' for dance music, '[Piano Interlude]' for a ballad, '[Sax Solo]' for jazz or funk; energy modifiers such as 'low energy', 'building energy', 'high energy', 'explosive', 'atmospheric', 'fade out'. Only one modifier per tag.",
   ]
     .filter(Boolean)
     .join("\n");
   const user = [
     `Title: ${request.title}.`,
+    request.description ? `The person's description of the song: ${request.description}` : "",
     `Feel: ${request.feel || "not given"}.`,
+    request.style ? `Style sheet the parts were written to: ${request.style}` : "",
     request.instruments.length ? `Instruments in the demo: ${request.instruments.join(", ")}.` : "",
     `Tempo ${request.tempo} BPM, ${request.beatsPerBar === 3 ? "3/4 waltz time" : `${request.beatsPerBar}/4`}${request.key ? `, ${request.key}` : ""}.`,
   ]
@@ -119,6 +174,26 @@ export function captionMessages(request: ProduceRequest) {
 }
 
 export const CAPTION_SCHEMA = { type: "object", additionalProperties: false, required: ["caption"], properties: { caption: { type: "string" } } } as const;
+
+/** The caption answer's shape for an instrumental, which also suggests the song's sections. */
+export const CAPTION_STRUCTURE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["caption", "structure"],
+  properties: { caption: { type: "string" }, structure: { type: "array", items: { type: "string" } } },
+} as const;
+
+export const captionSchema = (request: Pick<ProduceRequest, "vocals">) => (request.vocals ? CAPTION_SCHEMA : CAPTION_STRUCTURE_SCHEMA);
+
+/** The suggested sections from the caption answer, or null when they are missing or malformed. */
+export function readStructure(text: string): string[] | null {
+  try {
+    const data = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { structure?: unknown };
+    return cleanStructure(data.structure);
+  } catch {
+    return null;
+  }
+}
 
 /** Removes "in the style of X"-type phrases and the empty list items they leave behind. */
 function withoutArtists(text: string): string {
@@ -133,7 +208,7 @@ function withoutArtists(text: string): string {
 /** Used when the language model is not available: the plan's words, with artist-style phrases removed. */
 export function fallbackCaption(request: ProduceRequest): string {
   const feel = withoutArtists(request.feel);
-  return [feel, ...request.instruments, request.vocals ? "lead vocal" : "instrumental", "polished professional production"].filter(Boolean).join(", ").slice(0, 500);
+  return [feel, ...request.instruments, request.vocals ? "lead vocal" : "instrumental", "dynamic arrangement building from sparse verses to big choruses", "rich full mix"].filter(Boolean).join(", ").slice(0, 500);
 }
 
 /** Reads the caption answer; artist-style phrases are removed even here, as a second guard. */
@@ -151,7 +226,7 @@ export function readCaption(text: string): string {
 export function aceFields(request: ProduceRequest, caption: string) {
   return {
     prompt: caption.slice(0, 512),
-    lyrics: aceLyrics(request.lyrics, request.vocals),
+    lyrics: request.vocals ? aceLyrics(request.lyrics, true) : instrumentalLyrics(request.structure),
     duration: request.duration,
     bpm: request.tempo,
     key_scale: aceKey(request.key),
@@ -221,8 +296,9 @@ export function buildAceStepXlWorkflow(request: ProduceRequest, caption: string,
       inputs: {
         clip: ["3", 0],
         tags: comfyTags(caption, request.vocals),
-        // The official workflow leaves lyrics empty for an instrumental.
-        lyrics: request.vocals ? aceLyrics(request.lyrics, true).replace(/^\[Instrumental\]$/, "") : "",
+        // An instrumental gets its section tags alone (no lyric lines), so it moves through an intro,
+        // verses, choruses and a bridge instead of looping one groove for the whole song.
+        lyrics: request.vocals ? aceLyrics(request.lyrics, true).replace(/^\[Instrumental\]$/, "") : instrumentalLyrics(request.structure),
         seed: safeSeed,
         bpm: Math.round(Math.min(300, Math.max(10, request.tempo))),
         duration: seconds,

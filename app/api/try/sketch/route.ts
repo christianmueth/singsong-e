@@ -53,6 +53,7 @@ async function writePart(plan: SongPlan, role: SongPlan["parts"][number], contex
     context,
     fitKey: true,
     role: role.role,
+    style: plan.style || undefined,
   };
   const result = await ask(buildPartMessages(request, 0), partSchema(request), 0.8, "part", 25_000);
   if (!result.ok) return null;
@@ -94,6 +95,6 @@ export async function POST(req: Request) {
     refund(ip);
     return fail("The AI couldn't write the parts. Try again in a moment.", 502);
   }
-  const sketch: TrySketch = { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar: plan.beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, parts };
+  const sketch: TrySketch = { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar: plan.beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel, style: plan.style, prompt }, parts };
   return NextResponse.json({ ok: true, sketch, left: Math.max(0, perIp() - (visitors.get(ip)?.length ?? 0)) });
 }

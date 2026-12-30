@@ -55,7 +55,7 @@ test("workflow keeps the official XL Turbo graph and fills in the song", () => {
   const text = workflow["5"].inputs;
   assert.equal(workflow["5"].class_type, "TextEncodeAceStepAudio1.5");
   assert.equal(text.tags, "warm acoustic pop, piano, upright bass, breathy female vocal");
-  assert.match(text.lyrics, /^\[intro\]\n\n\[verse\]\nWe fold the night\n\n\[chorus\]\nSail away\n\n\[outro\]$/);
+  assert.match(text.lyrics, /^\[intro\]\n\n\[verse\]\nWe fold the night\n\n\[chorus - high energy\]\nSail away\n\n\[outro\]$/);
   assert.equal(text.bpm, 92);
   assert.equal(text.duration, 150);
   assert.equal(text.timesignature, "4");
@@ -73,9 +73,13 @@ test("workflow keeps the official XL Turbo graph and fills in the song", () => {
   assert.equal(workflow["10"].inputs.quality, "V0");
 });
 
-test("instrumental songs get empty lyrics and an instrumental tag", () => {
+test("instrumental songs get section tags (no lyric lines) and an instrumental tag", () => {
   const workflow = produce.buildAceStepXlWorkflow(song({ vocals: false, lyrics: "" }), "lo-fi hip hop, mellow keys", 7);
-  assert.equal(workflow["5"].inputs.lyrics, "");
+  assert.equal(workflow["5"].inputs.lyrics, produce.INSTRUMENTAL_STRUCTURE.join("\n\n"));
+  // The genre's own sections, when the caption model suggested a usable set.
+  const rock = ["[Intro - atmospheric]", "[Verse]", "[Chorus - high energy]", "[Verse - building energy]", "[Chorus]", "[Guitar Solo - expressive]", "[Chorus - explosive]", "[Outro]"];
+  const withSolo = produce.buildAceStepXlWorkflow({ ...song({ vocals: false, lyrics: "" }), structure: rock }, "hard rock", 7);
+  assert.equal(withSolo["5"].inputs.lyrics, rock.join("\n\n"));
   assert.equal(workflow["5"].inputs.tags, "lo-fi hip hop, mellow keys, instrumental");
   assert.equal(produce.comfyTags("ambient, instrumental", false), "ambient, instrumental");
 });
@@ -355,7 +359,8 @@ test("route: start → queued → initializing → generating → done, then aud
     const text = (run?.body as { input: { workflow: Record<string, { inputs: Record<string, unknown> }> } }).input.workflow["5"].inputs;
     assert.equal(text.timesignature, "3");
     assert.equal(text.keyscale, "Bb minor");
-    assert.equal(text.lyrics, "");
+    // The caption model is offline here, so the default section layout is used.
+    assert.equal(text.lyrics, produce.INSTRUMENTAL_STRUCTURE.join("\n\n"));
     assert.match(String(text.tags), /\binstrumental\b/);
     assert.equal(text.duration, 60);
     assert.equal(JSON.stringify(start).includes("rpa_test_key"), false, "the key never reaches the browser");

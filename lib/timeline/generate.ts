@@ -40,6 +40,8 @@ export type PartRequest = {
   sketchId?: string;
   /** The part's job in a song sketch; a "chords" part is made sure to play chords. */
   role?: Role;
+  /** The song's style sheet from its plan (groove, drum pattern, bass approach, harmony, era), so every part plays in that idiom. */
+  style?: string;
 };
 
 export type PartResult = { instrument: InstrumentId; notes: Note[]; summary: string };
@@ -106,6 +108,7 @@ export function parsePartRequest(body: unknown): { ok: true; request: PartReques
       revise,
       fitKey: raw.fitKey === true,
       role: ROLE_ORDER.includes(raw.role as Role) ? (raw.role as Role) : undefined,
+      style: cleanText(raw.style, STYLE_MAX) || undefined,
       sketchId: typeof raw.sketchId === "string" && /^[\w-]{8,64}$/.test(raw.sketchId) ? raw.sketchId : undefined,
     },
   };
@@ -181,14 +184,16 @@ export function buildPartMessages(request: PartRequest, variant = 0) {
       ? `This is a drum part for a ${wordsFor(request.instrument)}. Use only these General MIDI drum numbers as pitch: ${Object.entries(DRUM_MAP).map(([n, name]) => `${n}=${name}`).join(", ")}. Drum lengths can be 0.25.`
       : `Instrument: ${wordsFor(request.instrument)}. Write idiomatically for it (for example, voicings and phrasing a real player would use). Keep pitches between ${rangeOf(request.instrument)[0]} and ${rangeOf(request.instrument)[1]} (MIDI numbers, 60 = middle C).`;
   const system = [
-    "You are a top session musician writing one MIDI part for a professionally produced record (think of the players on modern pop, country and singer-songwriter albums), in a music editor.",
+    "You are a top session musician writing one MIDI part for a professionally produced record in the style asked for, in a music editor. Play the way the best players in that genre and era actually play it, drawing on its real recordings: its grooves, licks, voicings and feel, never a generic version of it.",
     "Return JSON with `notes` and a one-sentence `summary` of what you wrote (mention the key or groove you used).",
     `Times are in beats: beat 0 is the first beat of the part, the part is ${request.bars} bars of ${request.beatsPerBar} beats (${totalBeats} beats in total), so every note must start at or after 0 and end by ${totalBeats}.`,
     "`length` is in beats; `velocity` is 1-127 (use dynamics: accents around 100-120, ghost notes 40-70).",
     instrumentLine,
-    "Follow the key and chords when given: on each bar, favour chord tones on strong beats. Fit the rhythm to the other parts when they are listed (for example, a bass that locks to the kick).",
-    "Make it musical and idiomatic for the style asked for, with some variation between bars, not a single repeated note. Keep it playable.",
-    "Play like a professional, not a demo: build the part from a short motif and develop it; leave space; use dynamics across the phrase. Drums: a groove with kick and snare plus a hi-hat or ride pattern with accents and soft ghost notes, and a fill into the last bar. Bass: lock to the kick, roots on downbeats with passing and approach notes. Chords: full, smooth voicings (inversions that move little between chords, sometimes with added 9ths or sus notes) in a rhythm that suits the groove, not just whole notes. Lead: a singable phrase with a clear shape, call and answer between bars.",
+    "Follow the key and chords when given: on each bar, favour chord tones on strong beats, with passing, neighbour and approach notes between them (and blue notes, chromatic approaches or tensions such as 9ths, 11ths and 13ths where the style uses them). Fit the rhythm to the other parts when they are listed (for example, a bass that locks to the kick, a melody that answers in the gaps).",
+    "Use the genre's own time feel (straight, swung, shuffled, half-time or double-time) and its rhythmic vocabulary: syncopation, anticipations that push a chord change early, off-beat accents, rests. Keep it playable.",
+    `Shape it like a real phrase, never one bar looped: ${request.bars >= 8 ? "bars 1-4 state an idea, bars 5-8 answer it (vary the rhythm or contour, then a turnaround or cadence in the last bar that leads back to the top)" : "a statement and an answer, ending on a turnaround"}. Build it from a short motif and develop it (repeat, sequence, vary, extend); leave space; shape the dynamics across the phrase. No two halves of the part should be identical.`,
+    "Drums: the genre's signature groove (kick, snare or rim and a hi-hat or ride pattern) with accents and soft ghost notes, small variations from bar to bar (an open hat, an extra kick, a cymbal accent), and a fill into the last bar. Bass: lock to the kick, roots on strong beats with passing, approach and octave notes, and the genre's own movement (walking, pedal, riff or syncopated). Chords: full, smooth voicings (inversions that move little between chords, with added 9ths, sus or 7ths where the style uses them) in a rhythmic comping pattern that suits the groove, not whole notes. Lead: a singable, memorable motif with a clear shape and a peak, call and answer between phrases.",
+    request.style ? `The song's style sheet (play in this idiom): ${request.style}` : "",
     request.beatsPerBar === 3 ? "The song is in 3/4: think in a waltz feel (a strong first beat, lighter second and third beats), not in 4/4." : "",
     request.role === "chords" || (!isDrums && /\b(chords?|comping|pad|strum)/i.test(request.prompt))
       ? "This part plays chords: sound each chord as 3 or 4 notes that start together (a voicing), never as single notes."
@@ -287,6 +292,8 @@ export function parseModelAnswer(text: string, request: PartRequest): PartResult
 /* ---------- Start a song: one request plans the song, then each part is written in turn ---------- */
 
 export const SKETCH_BARS = 8;
+/** Characters kept of a song's style sheet. */
+export const STYLE_MAX = 600;
 
 export type PlanRequest = { prompt: string; beatsPerBar: number; bars: number; tempo: number; tempoLocked: boolean; key?: string; chords?: string[]; /** When false the plan may choose 3/4 or 4/4. */ meterLocked?: boolean };
 export type SongPlan = {
@@ -297,6 +304,8 @@ export type SongPlan = {
   key: string;
   chords: string[];
   feel: string;
+  /** The style sheet every part follows: time feel, drum groove, bass approach, harmony, signature sounds, era. */
+  style: string;
   parts: { role: Role; instrument: InstrumentId; description: string }[];
 };
 
@@ -325,7 +334,7 @@ export function parsePlanRequest(body: unknown): { ok: true; request: PlanReques
 export const PLAN_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "tempo", "beatsPerBar", "key", "chords", "feel", "parts"],
+  required: ["title", "tempo", "beatsPerBar", "key", "chords", "feel", "style", "parts"],
   properties: {
     title: { type: "string" },
     tempo: { type: "integer" },
@@ -333,6 +342,7 @@ export const PLAN_SCHEMA = {
     key: { type: "string" },
     chords: { type: "array", items: { type: "string" } },
     feel: { type: "string" },
+    style: { type: "string" },
     parts: {
       type: "array",
       items: {
@@ -352,8 +362,10 @@ export const PLAN_SCHEMA = {
 export function buildPlanMessages(request: PlanRequest) {
   const system = [
     "You are a professional record producer planning a short song sketch that a music editor will then write part by part. Think like a producer making a finished record, not a demo: choose the instruments, groove and register so the parts sit together the way they would on a professional album in that style.",
-    `Plan ${request.bars} bars. Return JSON with: a short \`title\`; \`tempo\` in BPM; \`beatsPerBar\`, ${request.meterLocked === false ? "3 for a waltz or 6/8-style lilt, else 4" : `${request.beatsPerBar} (the project's time signature is fixed)`}; \`key\` such as "A minor"; \`chords\`, exactly ${request.bars} chord names, one per bar (simple names such as Am, Fmaj7, G/B); \`feel\`, one sentence on the style and groove; and \`parts\`, exactly four, in this order: drums, bass, chords, melody.`,
-    "For each part give its `role`, the `instrument` id that best suits the style, and a `description`: one or two sentences a session player could follow (rhythm, register, energy).",
+    `Plan ${request.bars} bars. Return JSON with: a short \`title\`; \`tempo\` in BPM (typical for the genre); \`beatsPerBar\`, ${request.meterLocked === false ? "3 for a waltz or 6/8-style lilt, else 4" : `${request.beatsPerBar} (the project's time signature is fixed)`}; \`key\` such as "A minor"; \`chords\`, exactly ${request.bars} chord names, one per bar (names such as Am, Fmaj7, G/B, E7, Dm9, Bb/C); \`feel\`, one sentence on the style and groove; \`style\`, the style sheet described below; and \`parts\`, exactly four, in this order: drums, bass, chords, melody.`,
+    "Harmony: use the genre's real harmonic language, not a default four-chord loop unless the style is built on one: for example blues-based I-IV-V with dominant 7ths and riffs for rock and blues, ii-V movement and extended chords (7ths, 9ths, 13ths) for jazz, soul and R&B, modal colour (Dorian, Mixolydian) for funk and folk, borrowed chords (bVI, bVII, iv) and secondary dominants for pop and ballads, power chords for hard rock and metal. Give the progression a sense of direction: tension and release, and a cadence or turnaround in the last bar.",
+    "`style` is a style sheet for the session players, 3-5 short sentences: the sub-genre and era it draws on; the time feel (straight, swung, shuffled, half-time); the signature drum groove (where the kick and snare fall, hats or ride, ghost notes); how the bass moves; the harmonic and melodic vocabulary (scales, blue notes, tensions, typical licks); and the signature sounds and techniques of the genre. Be concrete and specific to this style, the way a producer briefs a band.",
+    "For each part give its `role`, the `instrument` id that best suits the style, and a `description`: one or two sentences a session player could follow (rhythm, register, energy), specific to the genre.",
     `Instrument ids: ${instrumentMenu()}. Drums must use a drum kit; bass a bass instrument. Prefer the real recorded instruments (ids starting with "r", such as rpiano, rdrums, rupright, rstrings) for acoustic styles: they sound like a record; use synths when the style is electronic.`,
     "If the request names a song or an artist, write an ORIGINAL song in that style: capture its genre, tempo, time feel, instrumentation, production and mood, but never copy its melody, lyrics, title or exact chord progression. Say in `feel` which style elements you are using.",
     request.tempoLocked ? `The tempo is fixed at ${request.tempo} BPM: return exactly that.` : "",
@@ -388,17 +400,20 @@ export function parsePlan(text: string, request: PlanRequest): SongPlan | null {
     key: cleanText(data.key, 40) || "C major",
     chords: chords.length ? Array.from({ length: request.bars }, (_, index) => chords[index % chords.length]) : [],
     feel: cleanText(data.feel, 300),
+    style: cleanText(data.style, STYLE_MAX),
     parts,
   };
 }
 /* ---------- Make it a full song: chords and ideas for a chorus and bridge, and optional lyrics ---------- */
 
-export type ArrangeRequest = { plan: Pick<SongPlan, "title" | "key" | "chords" | "feel" | "tempo">; vocals: boolean; beatsPerBar: number };
+export type ArrangeRequest = { plan: Pick<SongPlan, "title" | "key" | "chords" | "feel" | "tempo"> & { style?: string }; vocals: boolean; beatsPerBar: number };
 export type Arrangement = {
   chorusChords: string[];
   bridgeChords: string[];
   chorusIdea: string;
   bridgeIdea: string;
+  /** How the second verse develops the first (it is written again, not copied). */
+  verse2Idea: string;
   /** Four lines per section; empty when the song is instrumental. */
   lyrics: { verse1: string[]; verse2: string[]; chorus: string[]; bridge: string[] };
 };
@@ -418,7 +433,7 @@ export function parseArrangeRequest(body: unknown): { ok: true; request: Arrange
   return {
     ok: true,
     request: {
-      plan: { title: cleanText(plan.title, 60) || "Untitled", key: cleanText(plan.key, 40) || "C major", chords, feel: cleanText(plan.feel, 300), tempo: Math.round(clampNumber(plan.tempo, 40, 240, 120)) },
+      plan: { title: cleanText(plan.title, 60) || "Untitled", key: cleanText(plan.key, 40) || "C major", chords, feel: cleanText(plan.feel, 300), tempo: Math.round(clampNumber(plan.tempo, 40, 240, 120)), style: cleanText(plan.style, STYLE_MAX) || undefined },
       vocals: raw.vocals === true,
       beatsPerBar: Math.round(clampNumber(raw.beatsPerBar, 2, 7, 4)),
     },
@@ -432,6 +447,7 @@ export function arrangeSchema(vocals: boolean) {
     bridgeChords: { type: "array", items: { type: "string" } },
     chorusIdea: { type: "string" },
     bridgeIdea: { type: "string" },
+    verse2Idea: { type: "string" },
   };
   const lyrics = { type: "object", additionalProperties: false, required: ["verse1", "verse2", "chorus", "bridge"], properties: { verse1: lines, verse2: lines, chorus: lines, bridge: lines } };
   return {
@@ -446,13 +462,14 @@ export function buildArrangeMessages(request: ArrangeRequest) {
   const { plan } = request;
   const system = [
     "You are a songwriter turning an 8-bar verse sketch into a full song: intro, verse, chorus, verse, chorus, bridge, chorus, outro.",
-    `Return JSON with \`chorusChords\` and \`bridgeChords\`, exactly ${SKETCH_BARS} chord names each, one per bar, in the song's key; the chorus should lift (for example start on the IV or the relative major) and the bridge should contrast. Also return \`chorusIdea\` and \`bridgeIdea\`: one sentence each on how the parts should change (energy, rhythm, register).`,
+    `Return JSON with \`chorusChords\` and \`bridgeChords\`, exactly ${SKETCH_BARS} chord names each, one per bar, in the song's key and the genre's harmonic language. The chorus should lift (for example start on the IV, the relative major or a borrowed chord, with a faster harmonic rhythm or a strong cadence) and the bridge should contrast (a new tonal area, a pedal note, a modal shift or a dominant build that sets up the last chorus).`,
+    "Also return `chorusIdea`, `bridgeIdea` and `verse2Idea`: one or two sentences each telling the players how their parts change, the way a producer arranges a record in this genre. Chorus: bigger (fuller drums such as an open hat or ride and crashes, a more driving bass, wider voicings, the hook melody higher). Bridge: a real contrast (a breakdown, half-time feel, a stripped-back groove or a solo, building back up at the end). Verse 2: the same chords as verse 1 but developed, never copied (busier hats or a new kick pattern, a bass line with more movement, a melody that varies the verse 1 motif).",
     request.vocals
       ? "Also write original lyrics in `lyrics`: `verse1`, `verse2`, `chorus` and `bridge`, four short singable lines each (one line per two bars). Fit the song's mood and title, use plain words, avoid cliches, and never quote existing songs."
       : "The song is instrumental: no vocals or lyrics.",
     "If the title or feel mentions an existing song or artist, the song is only in that style: write original chords and words, never theirs.",
   ].join("\n");
-  const user = [`Title: ${plan.title}.`, `Feel: ${plan.feel || "not given"}.`, `Key: ${plan.key}. Tempo: ${plan.tempo} BPM, ${request.beatsPerBar} beats per bar.`, `Verse chords: ${plan.chords.join(" | ") || "not given"}.`].join("\n");
+  const user = [`Title: ${plan.title}.`, `Feel: ${plan.feel || "not given"}.`, plan.style ? `Style sheet: ${plan.style}` : "", `Key: ${plan.key}. Tempo: ${plan.tempo} BPM, ${request.beatsPerBar} beats per bar.`, `Verse chords: ${plan.chords.join(" | ") || "not given"}.`].filter(Boolean).join("\n");
   return [
     { role: "system" as const, content: system },
     { role: "user" as const, content: user },
@@ -469,6 +486,7 @@ export function parseArrangement(text: string, request: ArrangeRequest): Arrange
     bridgeChords: cleanChords(data.bridgeChords, SKETCH_BARS).length ? cleanChords(data.bridgeChords, SKETCH_BARS) : cleanChords(verse, SKETCH_BARS),
     chorusIdea: cleanText(data.chorusIdea, 300) || "Bigger and fuller than the verse.",
     bridgeIdea: cleanText(data.bridgeIdea, 300) || "A calmer contrast before the last chorus.",
+    verse2Idea: cleanText(data.verse2Idea, 300) || "The same chords as the first verse, developed: busier drums, more bass movement, the melody varied.",
     lyrics: request.vocals
       ? { verse1: cleanLines(lyrics.verse1), verse2: cleanLines(lyrics.verse2), chorus: cleanLines(lyrics.chorus), bridge: cleanLines(lyrics.bridge) }
       : { verse1: [], verse2: [], chorus: [], bridge: [] },

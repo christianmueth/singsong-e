@@ -1053,6 +1053,7 @@ export default function TimelineEditor() {
           context: [...existing, ...written.map((item) => ({ instrument: item.instrument, name: item.role, notes: item.notes }))],
           sketchId,
           role: part.role,
+          style: plan.style || undefined,
         });
         if (notes?.length) written.push({ role: part.role, instrument: part.instrument, notes });
         else skipped.push(part.role);
@@ -1091,7 +1092,7 @@ export default function TimelineEditor() {
           clipIds.push(clip.id);
           parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
         });
-        const project: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
+        const project: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel, style: plan.style || undefined, prompt }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
         return { project, missing, start };
       };
       const from = projectRef.current;
@@ -1171,10 +1172,32 @@ export default function TimelineEditor() {
             context: sketch.parts.filter((other) => section.notes[other.role]).map((other) => ({ instrument: instruments[other.role] ?? other.instrument, name: other.role, notes: section.notes[other.role]! })),
             sketchId,
             role: part.role,
+            style: sketch.plan.style,
           });
           if (notes) section.notes[part.role] = notes;
           else skipped.push(`${name} ${part.role}`);
         }
+      }
+      // The second verse is written again as a development of the first, so it isn't a copy. The
+      // chords part keeps the verse's harmony as it is; with vocals the melody instrument sits out.
+      const verse2: PartNotes = {};
+      for (const part of sketch.parts) {
+        if (part.role === "chords" || (vocals && part.role === "melody")) continue;
+        onStep(`Writing the second verse: ${ROLE_NAMES[part.role].toLowerCase()}`);
+        const notes = await writePart({
+          prompt: `The second verse of the song. ${arrangement.verse2Idea} Write the ${part.role} part: develop what it played in the first verse (same chords and feel), never a copy of it. In the first verse it played: ${describeBrief(verse[part.role])}. The song: ${sketch.plan.feel}`,
+          instrument: instruments[part.role] ?? part.instrument,
+          tempo: before.tempo,
+          beatsPerBar: before.beatsPerBar,
+          bars: SKETCH_BARS,
+          key: sketch.plan.key,
+          chords: sketch.plan.chords,
+          context: sketch.parts.map((other) => ({ instrument: instruments[other.role] ?? other.instrument, name: other.role, notes: verse2[other.role] ?? (other.role === "chords" ? verse.chords : undefined) ?? [] })).filter((other) => other.notes.length),
+          sketchId,
+          role: part.role,
+          style: sketch.plan.style,
+        });
+        if (notes) verse2[part.role] = notes;
       }
       let vocal: { verse: MidiData["notes"]; chorus: MidiData["notes"]; bridge: MidiData["notes"] } | undefined;
       if (vocals) {
@@ -1206,7 +1229,7 @@ export default function TimelineEditor() {
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
       if (padTrack) tracks.push({ role: "pad", trackId: padTrack.id, instrument: "rstrings" });
       const chords = { verse: sketch.plan.chords, chorus: sections.chorus.chords, bridge: sections.bridge.chords };
-      const clips = buildSongClips({ tracks, verse, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
+      const clips = buildSongClips({ tracks, verse, verse2, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
       let next = clips.reduce((value, clip) => addClip(value, clip), latest);
       if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody", ...ROLE_MIX.vocal });
       if (padTrack && /^Track \d+$/.test(padTrack.name) && clips.some((clip) => clip.trackId === padTrack.id)) next = updateTrack(next, padTrack.id, { name: "Strings", ...ROLE_MIX.pad });
@@ -1258,7 +1281,7 @@ export default function TimelineEditor() {
       const begin = await fetch("/api/workspace/produce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar) }),
+        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, description: sketch.plan.prompt ?? "", style: sketch.plan.style ?? "", instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar) }),
       });
       const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string; service?: string } | null;
       if (!job?.ok || !job.job) throw new Error(job?.error ?? "The music model couldn't be reached. Try again in a moment.");

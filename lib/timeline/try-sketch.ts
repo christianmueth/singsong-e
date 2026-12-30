@@ -3,7 +3,7 @@
  * The page keeps it in localStorage; the timeline opens it as a new project, so nothing the person
  * already has is changed.
  */
-import { SKETCH_BARS, sanitizeNotes } from "./generate";
+import { SKETCH_BARS, STYLE_MAX, sanitizeNotes } from "./generate";
 import { isInstrument } from "./instruments";
 import { createMidiClip, instrumentLabel } from "./midi";
 import { addClip, barLength, createProject, setTempo, updateTrack, type InstrumentId, type Note, type Project, type SketchInfo } from "./model";
@@ -42,7 +42,9 @@ export function parseTrySketch(value: unknown): TrySketch | null {
   }
   if (!parts.length) return null;
   parts.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
-  return { plan: { title: text(plan.title, 80) || "My sketch", tempo: Math.round(tempo), beatsPerBar, key: text(plan.key, 24), chords, feel: text(plan.feel, 300) }, parts };
+  const style = text(plan.style, STYLE_MAX);
+  const prompt = text(plan.prompt, 300);
+  return { plan: { title: text(plan.title, 80) || "My sketch", tempo: Math.round(tempo), beatsPerBar, key: text(plan.key, 24), chords, feel: text(plan.feel, 300), ...(style ? { style } : {}), ...(prompt ? { prompt } : {}) }, parts };
 }
 
 /** A new project holding the sketch: one track per part, ready for "Make it a full song". */

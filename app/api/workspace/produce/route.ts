@@ -5,12 +5,13 @@ import { ask } from "@/lib/timeline/ask-model";
 import {
   aceFields,
   buildAceStepXlWorkflow,
-  CAPTION_SCHEMA,
   captionMessages,
+  captionSchema,
   fallbackCaption,
   jobToken,
   parseProduceRequest,
   readCaption,
+  readStructure,
   readJobToken,
   readRunpodAudio,
   runpodFailure,
@@ -261,10 +262,11 @@ export async function POST(req: Request) {
     if (reservation.reason === "active") return fail("You already have a song being produced. Wait for it to finish (or close the studio for half an hour), then try again.", 429);
     return fail("The music studio is busy with other songs right now. Try again in a few minutes.", 429);
   }
-  const request = parsed.request;
-  // The style caption: written by the language model when it is available (never naming artists).
-  const answer = await ask(captionMessages(request), CAPTION_SCHEMA, 0.6, "plan", 20_000).catch(() => null);
-  const caption = (answer?.ok ? readCaption(answer.content) : "") || fallbackCaption(request);
+  // The style caption: written by the language model when it is available (never naming artists);
+  // for an instrumental it also suggests the song's sections in the genre's own terms.
+  const answer = await ask(captionMessages(parsed.request), captionSchema(parsed.request), 0.7, "plan", 20_000).catch(() => null);
+  const caption = (answer?.ok ? readCaption(answer.content) : "") || fallbackCaption(parsed.request);
+  const request = { ...parsed.request, structure: !parsed.request.vocals && answer?.ok ? readStructure(answer.content) : null };
   try {
     let id: string;
     if (svc.kind === "runpod") {

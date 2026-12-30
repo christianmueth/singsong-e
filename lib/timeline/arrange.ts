@@ -23,6 +23,12 @@ type Section = {
   fill?: boolean;
   /** Drums land with a crash on the first beat. */
   crash?: boolean;
+  /** Its own written version of the verse (verse 2 develops verse 1 instead of repeating it). */
+  variant?: "verse2";
+  /** The first half is a breakdown: drums drop to cymbals and a kick on each downbeat, then build back. */
+  breakdown?: boolean;
+  /** The melody is doubled an octave up, for a last chorus that lifts. */
+  lift?: boolean;
 };
 
 /**
@@ -37,10 +43,10 @@ export function songSections(vocals: boolean): Section[] {
     { name: "Intro", bars: 4, source: "verse", roles: vocals ? ["chords", "melody"] : ["chords", "drums"], level: 0.8 },
     { name: "Verse 1", bars: 8, source: "verse", roles: main, level: 0.86, fill: true },
     { name: "Chorus 1", bars: 8, source: "chorus", roles: [...main, "pad"], level: 1, crash: true },
-    { name: "Verse 2", bars: 8, source: "verse", roles: [...main, "pad"], level: 0.9, fill: true },
+    { name: "Verse 2", bars: 8, source: "verse", variant: "verse2", roles: [...main, "pad"], level: 0.9, fill: true },
     { name: "Chorus 2", bars: 8, source: "chorus", roles: [...main, "pad"], level: 1.02, crash: true, fill: true },
-    { name: "Bridge", bars: 8, source: "bridge", roles: [...main, "pad"], level: 0.88, fill: true },
-    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody", "pad"] : [...full, "pad"], level: 1.08, crash: true },
+    { name: "Bridge", bars: 8, source: "bridge", roles: [...main, "pad"], level: 0.88, fill: true, breakdown: true },
+    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody", "pad"] : [...full, "pad"], level: 1.08, crash: true, lift: true },
     { name: "Outro", bars: 4, source: "chorus", roles: ["chords", "bass", "pad"], fadeOut: true, level: 0.85 },
   ];
 }
@@ -57,9 +63,26 @@ export function sliceNotes(notes: Note[], from: number, to: number): Note[] {
 /** In the intro the drums play only their cymbals and hats, so the song can build. */
 const CYMBALS = new Set([42, 44, 46, 49, 51, 54, 70, 81]);
 
+/** A breakdown: up to `until`, drums keep only cymbals (softer) and a kick on each downbeat. */
+export function breakdownDrums(notes: Note[], until: number, beatsPerBar: number): Note[] {
+  const out = notes.filter((note) => note.start >= until - 1e-6 || CYMBALS.has(note.pitch)).map((note) => (note.start < until - 1e-6 ? { ...note, velocity: Math.max(1, Math.round(note.velocity * 0.75)) } : note));
+  for (let beat = 0; beat < until - 1e-6; beat += beatsPerBar) {
+    if (!out.some((note) => note.pitch === 36 && Math.abs(note.start - beat) < 0.05)) out.push({ pitch: 36, start: beat, length: 0.25, velocity: 96 });
+  }
+  return out.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+}
+
+/** The melody doubled an octave up (softer), where the octave stays in a lead's range. */
+export function octaveDouble(notes: Note[], highest = 96): Note[] {
+  const doubled = notes.filter((note) => note.pitch + 12 <= highest).map((note) => ({ ...note, pitch: note.pitch + 12, velocity: Math.max(1, Math.round(note.velocity * 0.78)) }));
+  return [...notes, ...doubled].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+}
+
 export type SongInput = {
   tracks: SongTrack[];
   verse: PartNotes;
+  /** The second verse's own parts; a part without one plays the first verse's. */
+  verse2?: PartNotes;
   chorus: PartNotes;
   bridge: PartNotes;
   vocal?: { verse: Note[]; chorus: Note[]; bridge: Note[] };
@@ -86,11 +109,13 @@ export function buildSongClips(input: SongInput): Clip[] {
           ? input.vocal?.[section.source]
           : role === "pad"
             ? padNotes(input.chords?.[section.source] ?? [], section.bars, input.beatsPerBar, section.name === "Verse 2" ? 58 : 74)
-            : input[section.source][role];
+            : (section.variant && input[section.variant]?.[role]?.length ? input[section.variant]![role] : input[section.source][role]);
       if (!source?.length) continue;
       // Outro: the start of the chorus, with its last chord held to the end.
       let notes = sliceNotes(source, 0, beats);
       if (role === "drums" && section.name === "Intro") notes = notes.filter((note) => CYMBALS.has(note.pitch));
+      if (role === "drums" && section.breakdown) notes = breakdownDrums(notes, beats / 2, input.beatsPerBar);
+      if (role === "melody" && section.lift) notes = octaveDouble(notes);
       if (role === "drums" && section.crash) notes = withCrash(notes);
       if (role === "drums" && section.fill) notes = withFill(notes, beats, input.beatsPerBar);
       if (role !== "vocal") notes = withDynamics(notes, section.level);
