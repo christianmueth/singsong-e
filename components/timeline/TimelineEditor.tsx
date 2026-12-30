@@ -51,6 +51,8 @@ import {
   updateTrack,
   addTrack,
   deleteTrack,
+  dropWrittenParts,
+  leftoverProduced,
   withRoom,
   includeTracks,
   emptyTrackCount,
@@ -1350,12 +1352,9 @@ export default function TimelineEditor() {
       // last produced audio, on the same track. One Undo brings everything back.
       let next = projectRef.current;
       const current = next.sketch;
-      const liveSongClips = next.clips.filter((clip) => current?.clipIds.includes(clip.id));
-      const songTracks = new Set([...liveSongClips.map((clip) => clip.trackId), ...(current?.parts ?? []).map((part) => part.trackId)]);
-      const previous = current?.produced ? next.clips.find((clip) => clip.id === current.produced!.clipId) : undefined;
-      next = { ...next, clips: next.clips.filter((clip) => clip !== previous && !liveSongClips.includes(clip)) };
+      const previous = current?.produced ? next.clips.find((clip) => clip.id === current.produced!.clipId) : (leftoverProduced(next) ?? undefined);
+      next = dropWrittenParts({ ...next, clips: next.clips.filter((clip) => clip !== previous) });
       const isEmpty = (value: Project, trackId: string) => !value.clips.some((clip) => clip.trackId === trackId);
-      for (const trackId of songTracks) if (isEmpty(next, trackId) && next.tracks.length > 1) next = { ...next, tracks: next.tracks.filter((item) => item.id !== trackId) };
       next = withRoom(next, (value) => value.tracks.some((track) => isEmpty(value, track.id)));
       const track = (previous && next.tracks.find((item) => item.id === previous.trackId && isEmpty(next, item.id))) ?? next.tracks.find((item) => isEmpty(next, item.id));
       if (!track) throw new Error(`There's no empty track for the produced song (the project has the most tracks it can, ${MAX_TRACKS}). Clear one and try again.`);
@@ -1374,6 +1373,22 @@ export default function TimelineEditor() {
     },
     [engine, registerBuffer, wake],
   );
+  /** For a song produced by an earlier version, which kept the written parts muted: keep only the produced audio. */
+  const keepProduced = useCallback(() => {
+    const before = projectRef.current;
+    const produced = leftoverProduced(before);
+    if (!produced || !before.sketch) return;
+    const songClips = before.clips.filter((clip) => before.sketch!.clipIds.includes(clip.id));
+    const instruments = [...new Set(songClips.flatMap((clip) => (clip.midi && clip.midi.instrument !== "choir" ? [instrumentLabel(clip.midi.instrument).replace(/\s*\((recorded|AI)\)/g, "")] : [])))];
+    const dropped = dropWrittenParts(before);
+    const final: Project = { ...dropped, sketch: { ...dropped.sketch!, produced: { clipId: produced.id, instruments } } };
+    setHistory((value) => commit(value, final));
+    projectRef.current = final;
+    setSelectedId(null);
+    setEditingId(null);
+    setArmedId((armed) => (final.tracks.some((item) => item.id === armed) ? armed : produced.trackId));
+    toast.success("Kept only the produced audio.", { action: { label: "Undo", onClick: () => setHistory((current) => (current.present === final ? undo(current) : current)) } });
+  }, []);
   const [produceAvailable, setProduceAvailable] = useState(false);
   useEffect(() => {
     let live = true;
@@ -1975,6 +1990,15 @@ export default function TimelineEditor() {
           customs={project.customInstruments ?? []}
           onDescribe={describeInstrument}
         />
+      ) : null}
+
+      {leftoverProduced(project) ? (
+        <div role="status" className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-teal-300/[0.06] px-3 py-2 text-sm text-slate-200 sm:px-4">
+          <span>This song&apos;s written parts are still here, muted, next to its produced audio.</span>
+          <button type="button" onClick={keepProduced} className="rounded-full bg-teal-300 px-3 py-1 text-sm font-semibold text-slate-950 hover:bg-teal-200">
+            Keep only the produced audio
+          </button>
+        </div>
       ) : null}
 
       {songOpen ? (

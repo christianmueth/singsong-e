@@ -44,3 +44,20 @@ test("a dead or GPU-failing note detector is retried without the graphics card; 
   }
   for (const message of ["Failed to fetch", "The clip is too long"]) assert.ok(!shared.isGpuFailure(message), message);
 });
+
+test("producing keeps only the produced audio: the written parts and their emptied tracks go", () => {
+  const base = model.createProject();
+  const sketch = { plan: { title: "T", tempo: 120, key: "C", chords: [], feel: "" }, startBar: 1, parts: [{ role: "drums" as const, instrument: "drums", trackId: "track-1", notes: [] }, { role: "bass" as const, instrument: "bass", trackId: "track-2", notes: [] }], clipIds: ["s1", "s2", "s3"], full: "instrumental" as const };
+  const tracks = base.tracks.map((track) => (track.id === "track-6" ? { ...track, name: "Produced (AI)" } : track));
+  const produced = { ...clip("p", "track-6"), name: "Produced: T" };
+  // A song produced by the earlier version: the written parts are still there next to the audio.
+  const project = { ...base, tracks, sketch, clips: [clip("s1", "track-1"), clip("s2", "track-2"), clip("s3", "track-5"), clip("mine", "track-2"), produced] };
+  assert.equal(model.leftoverProduced(project)?.id, "p");
+  const next = model.dropWrittenParts(project);
+  assert.deepEqual(next.clips.map((item) => item.id).sort(), ["mine", "p"]);
+  assert.ok(!next.tracks.some((track) => track.id === "track-1" || track.id === "track-5"), "emptied song tracks are removed");
+  assert.ok(next.tracks.some((track) => track.id === "track-2"), "a track with someone's own clip stays");
+  assert.deepEqual(next.sketch?.clipIds, []);
+  assert.equal(model.leftoverProduced(next), null, "nothing left over once the parts are gone");
+  assert.equal(model.leftoverProduced({ ...project, clips: project.clips.filter((item) => item.id !== "p") }), null, "no produced audio: nothing to offer");
+});

@@ -6,6 +6,7 @@ import "./globals.css";
 import { Toaster } from "sonner";
 import { Fredoka } from "next/font/google";
 import NavBar from "@/components/NavBar";
+import UpdateNotice from "@/components/UpdateNotice";
 
 // Rounded display face for headings and the hero (see h1, h2, h3 in globals.css).
 const display = Fredoka({ subsets: ["latin"], weight: ["500", "600"], variable: "--font-display", display: "swap" });
@@ -35,6 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </Suspense>
       {children}
       <Toaster richColors closeButton position="top-right" />
+      <UpdateNotice version={process.env.VERCEL_GIT_COMMIT_SHA ?? ""} />
     </body>
   );
 

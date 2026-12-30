@@ -19,6 +19,8 @@ const isPublicRoute = createRouteMatcher([
   "/api/stripe/webhook(.*)",
   // The public "try it" sketch, limited per visitor and per day in the route.
   "/api/try(.*)",
+  // Which version of the site is live, so an open tab can offer to reload after a deploy.
+  "/api/version",
   "/api/label-review(.*)",
   "/api/workspace/presentation-plan(.*)",
   "/api/workspace/whiteboard-assist(.*)",

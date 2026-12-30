@@ -248,6 +248,34 @@ export function deleteTrack(project: Project, id: string): Project {
   return next;
 }
 
+/**
+ * Removes the song's written parts, keeping its produced audio: the sketch's clips go, and so do
+ * their tracks once empty (a track that also holds other clips stays). The sketch itself is kept, with
+ * no clips, so the song can be produced again.
+ */
+export function dropWrittenParts(project: Project): Project {
+  const sketch = project.sketch;
+  if (!sketch) return project;
+  const written = new Set(sketch.clipIds);
+  const songTracks = new Set([...project.clips.filter((clip) => written.has(clip.id)).map((clip) => clip.trackId), ...sketch.parts.map((part) => part.trackId)]);
+  const clips = project.clips.filter((clip) => !written.has(clip.id));
+  let tracks = project.tracks.filter((track) => !songTracks.has(track.id) || clips.some((clip) => clip.trackId === track.id));
+  if (!tracks.length) tracks = [project.tracks[0]];
+  return { ...project, clips, tracks, sketch: { ...sketch, clipIds: [] } };
+}
+
+/**
+ * A song produced before the written parts were removed on producing: its latest produced clip (on
+ * the "Produced (AI)" track) while the written parts are still there. Null when there is none.
+ */
+export function leftoverProduced(project: Project): Clip | null {
+  const sketch = project.sketch;
+  if (!sketch?.full || sketch.produced || !project.clips.some((clip) => sketch.clipIds.includes(clip.id))) return null;
+  const producedTracks = new Set(project.tracks.filter((track) => track.name === "Produced (AI)").map((track) => track.id));
+  const produced = project.clips.filter((clip) => producedTracks.has(clip.trackId) && clip.name.startsWith("Produced:"));
+  return produced.length ? produced[produced.length - 1] : null;
+}
+
 /** Adds tracks until `enough` is true or the track limit is reached (check `enough` again after). */
 export function withRoom(project: Project, enough: (value: Project) => boolean): Project {
   let next = project;
