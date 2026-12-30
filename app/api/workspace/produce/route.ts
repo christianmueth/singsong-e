@@ -12,6 +12,8 @@ import {
   parseProduceRequest,
   readCaption,
   readStructure,
+  readVocalPlan,
+  withPlan,
   readJobToken,
   readRunpodAudio,
   runpodFailure,
@@ -266,7 +268,9 @@ export async function POST(req: Request) {
   // for an instrumental it also suggests the song's sections in the genre's own terms.
   const answer = await ask(captionMessages(parsed.request), captionSchema(parsed.request), 0.7, "plan", 20_000).catch(() => null);
   const caption = (answer?.ok ? readCaption(answer.content) : "") || fallbackCaption(parsed.request);
-  const request = { ...parsed.request, structure: !parsed.request.vocals && answer?.ok ? readStructure(answer.content) : null };
+  // A sung song also gets a direction per section and, where the genre has one, an instrumental break.
+  const planned = withPlan(parsed.request, parsed.request.vocals && answer?.ok ? readVocalPlan(answer.content, parsed.request.lyrics) : null);
+  const request = { ...planned, structure: !parsed.request.vocals && answer?.ok ? readStructure(answer.content) : null };
   try {
     let id: string;
     if (svc.kind === "runpod") {

@@ -205,6 +205,32 @@ test("an instrumental's sections are the genre's own when usable, else the defau
   assert.equal(produce.readStructure("not json"), null);
 });
 
+test("a sung song gets its own direction per section and an instrumental break after the bridge", () => {
+  const lyrics = "T\n[Verse 1]\na\n[Chorus]\nb\n[Verse 2]\nc\n[Chorus]\nb\n[Bridge]\nd\n[Chorus]\nb";
+  const marks = ["sparse", "full band", "driving", "full band", "stripped back", "anthemic"];
+  const plan = produce.readVocalPlan(JSON.stringify({ caption: "c", marks, solo: "Guitar Solo - expressive" }), lyrics)!;
+  assert.deepEqual(plan, { marks, solo: "guitar solo - expressive" });
+  const text = produce.aceLyrics(lyrics, true, plan);
+  assert.match(text, /\[verse - sparse\]\na\n\n\[chorus - full band\]/);
+  assert.match(text, /\[bridge - stripped back\]\nd\n\n\[guitar solo - expressive\]\n\n\[chorus - anthemic\]\nb\n\n\[outro - fade out\]$/);
+  // The break lengthens the song by 8 bars: at 120 BPM in 4/4, 16 seconds.
+  const request = { title: "T", feel: "", instruments: [], tempo: 120, beatsPerBar: 4, key: "", vocals: true, lyrics, duration: 150 };
+  assert.equal(produce.withPlan(request, plan).duration, 166);
+  assert.equal(produce.withPlan(request, { marks, solo: null }).duration, 150);
+  // Unusable answers: the old energy marks stay.
+  assert.equal(produce.cleanVocalPlan({ marks: marks.slice(1), solo: "" }, 6), null, "one direction per section");
+  assert.equal(produce.cleanVocalPlan({ marks: [...marks.slice(1), "a very long four words"], solo: "" }, 6), null);
+  assert.equal(produce.cleanVocalPlan({ marks: [...marks.slice(1), "chorus"], solo: "" }, 6), null, "no section names");
+  assert.deepEqual(produce.cleanVocalPlan({ marks: [], solo: "Sax Solo" }, 6), { marks: [], solo: "sax solo" });
+  assert.equal(produce.cleanVocalPlan({ marks: [], solo: "Chorus - huge" }, 6), null, "a break is not a sung section");
+  assert.equal(produce.cleanVocalPlan({ marks: [], solo: "none" }, 6), null);
+  assert.match(produce.aceLyrics(lyrics, true, null), /\[verse 2\]|\[verse - building energy\]/);
+  // No bridge: no break, and no extra time.
+  const short = "T\n[Verse 1]\na\n[Chorus]\nb";
+  assert.doesNotMatch(produce.aceLyrics(short, true, { marks: [], solo: "sax solo" }), /sax/);
+  assert.equal(produce.withPlan({ ...request, lyrics: short }, { marks: [], solo: "sax solo" }).duration, 150);
+});
+
 test("the caption brief is specific, uses the person's words and the style sheet, and asks for sections only when instrumental", () => {
   const base = { title: "T", feel: "hard rock", instruments: ["drums"], tempo: 120, beatsPerBar: 4, key: "A major", lyrics: "", duration: 120, description: "sounds like back in black", style: "Straight eighths, power chords." };
   const [system, user] = produce.captionMessages({ ...base, vocals: false });
@@ -213,9 +239,12 @@ test("the caption brief is specific, uses the person's words and the style sheet
   assert.match(system.content, /translate it into the sound that defines it/);
   assert.match(system.content, /`structure`/);
   assert.deepEqual(produce.captionSchema({ vocals: false }).required, ["caption", "structure"]);
-  const [vocalSystem] = produce.captionMessages({ ...base, vocals: true, lyrics: "x" });
+  const [vocalSystem, vocalUser] = produce.captionMessages({ ...base, vocals: true, lyrics: "T\n[Verse 1]\na\n[Chorus]\nb\n[Bridge]\nc\n[Chorus]\nb" });
   assert.doesNotMatch(vocalSystem.content, /`structure`/);
-  assert.deepEqual(produce.captionSchema({ vocals: true }).required, ["caption"]);
+  assert.match(vocalSystem.content, /`marks`.*\(4 of them\)/);
+  assert.match(vocalSystem.content, /`solo`/);
+  assert.match(vocalUser.content, /Lyric sections, in order: verse, chorus, bridge, chorus\./);
+  assert.deepEqual(produce.captionSchema({ vocals: true }).required, ["caption", "marks", "solo"]);
   const parsed = produce.parseProduceRequest({ ...base, vocals: false });
   assert.ok(parsed.ok && parsed.request.description === "sounds like back in black" && parsed.request.style === "Straight eighths, power chords.");
 });
