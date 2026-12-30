@@ -93,6 +93,12 @@ async function findTempo(buffer: AudioBuffer, beatsPerBar: number) {
 
 const ROLE_NAMES: Record<Role, string> = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" };
 
+/**
+ * A sketch written for "Full song" but not put on the timeline: the project it was placed in
+ * (`from`), the result, and how to place it again in a project that has changed since.
+ */
+type HeldSketch = { from: Project; project: Project; place: (value: Project) => Project };
+
 const REVISIONS: Record<Exclude<Change, "swing" | "lastTwo">, { label: string; instruction: string }> = {
   simpler: { label: "Simpler", instruction: "make it simpler, with fewer notes and more space, keeping the main idea" },
   busier: { label: "Busier", instruction: "make it busier, with more notes and rhythmic movement, keeping the same feel" },
@@ -139,6 +145,7 @@ export default function TimelineEditor() {
   const fileRef = useRef<HTMLInputElement>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
+  const heldSketchRef = useRef<HeldSketch | null>(null);
   const takeCount = useRef(0);
   const projectIdRef = useRef<string | null>(null);
   const nameRef = useRef("Untitled project");
@@ -1008,14 +1015,15 @@ export default function TimelineEditor() {
   );
 
   const startSong = useCallback(
-    async (prompt: string, onStep: (step: SketchStep) => void) => {
+    async (prompt: string, onStep: (step: SketchStep) => void, hold = false) => {
       if (!readyRef.current) throw new Error("The project is still opening. Try again in a moment.");
+      heldSketchRef.current = null;
       const before = projectRef.current;
       // "Try another sketch" replaces the previous sketch (or the full song made from it).
       const previous = before.sketch?.clipIds.filter((id) => before.clips.some((clip) => clip.id === id)) ?? [];
       const strip = (value: Project) => previous.reduce((current, id) => deleteClip(current, id), value);
       const roomy = (value: Project) => withRoom(value, (item) => emptyTrackCount(item) >= 4);
-      let base = roomy(strip(before));
+      const base = roomy(strip(before));
       const others = base.clips.length > 0;
       const tempoLocked = others;
       const startBar = previous.length && before.sketch ? before.sketch.startBar : others ? Math.floor(engine.position() / barLength(base) + 1e-6) + 1 : 1;
@@ -1051,38 +1059,53 @@ export default function TimelineEditor() {
       }
       if (!written.length) throw new Error("The AI couldn't write any of the parts. Try again in a moment.");
 
-      // Everything goes in as one change, so a single Undo removes the whole sketch.
-      if (projectRef.current !== before) base = roomy(strip(projectRef.current));
-      let next = tempoLocked ? base : setTempo(base, plan.tempo);
-      if (next.beatsPerBar !== beatsPerBar) next = { ...next, beatsPerBar };
-      const bar = barLength(next);
-      const start = (startBar - 1) * bar;
-      const duration = SKETCH_BARS * bar;
-      const clipIds: string[] = [];
-      const parts: SketchInfo["parts"] = [];
-      for (const part of written) {
-        // Reuse the track this role had in the previous sketch, else take an empty one.
-        const previousTrack = before.sketch?.parts.find((item) => item.role === part.role)?.trackId;
-        const empty = next.tracks.find((track) => !next.clips.some((clip) => clip.trackId === track.id));
-        const preferred = previousTrack && freeTrackAt(next, start, duration, previousTrack) === previousTrack ? previousTrack : empty?.id;
-        const trackId = freeTrackAt(next, start, duration, preferred);
-        if (!trackId) {
-          skipped.push(part.role);
-          continue;
-        }
-        const wasEmpty = !next.clips.some((clip) => clip.trackId === trackId);
-        const clip = { ...createMidiClip(trackId, start, duration, part.instrument), name: `${instrumentLabel(part.instrument)} (AI)`, midi: { instrument: part.instrument, notes: part.notes } };
-        next = addClip(next, clip);
-        const track = next.tracks.find((item) => item.id === trackId);
-        // A fresh track also gets a producer's starting mix for its part (sound, level, stereo place).
-        if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role], ...ROLE_MIX[part.role] });
-        clipIds.push(clip.id);
-        parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
+      // Everything goes in as one change, so a single Undo removes the whole sketch. The clips keep
+      // the same ids each time the sketch is placed (see "hold" below).
+      const ids = written.map(() => newId("c"));
+      const place = (value: Project) => {
+        let next = roomy(strip(value));
+        if (!tempoLocked) next = setTempo(next, plan.tempo);
+        if (next.beatsPerBar !== beatsPerBar) next = { ...next, beatsPerBar };
+        const bar = barLength(next);
+        const start = (startBar - 1) * bar;
+        const duration = SKETCH_BARS * bar;
+        const clipIds: string[] = [];
+        const parts: SketchInfo["parts"] = [];
+        const missing: string[] = [];
+        written.forEach((part, index) => {
+          // Reuse the track this role had in the previous sketch, else take an empty one.
+          const previousTrack = before.sketch?.parts.find((item) => item.role === part.role)?.trackId;
+          const empty = next.tracks.find((track) => !next.clips.some((clip) => clip.trackId === track.id));
+          const preferred = previousTrack && freeTrackAt(next, start, duration, previousTrack) === previousTrack ? previousTrack : empty?.id;
+          const trackId = freeTrackAt(next, start, duration, preferred);
+          if (!trackId) {
+            missing.push(part.role);
+            return;
+          }
+          const wasEmpty = !next.clips.some((clip) => clip.trackId === trackId);
+          const clip = { ...createMidiClip(trackId, start, duration, part.instrument), id: ids[index], name: `${instrumentLabel(part.instrument)} (AI)`, midi: { instrument: part.instrument, notes: part.notes } };
+          next = addClip(next, clip);
+          const track = next.tracks.find((item) => item.id === trackId);
+          // A fresh track also gets a producer's starting mix for its part (sound, level, stereo place).
+          if (wasEmpty && track && /^Track \d+$/.test(track.name)) next = updateTrack(next, trackId, { name: ROLE_NAMES[part.role], ...ROLE_MIX[part.role] });
+          clipIds.push(clip.id);
+          parts.push({ role: part.role, instrument: part.instrument, trackId, notes: part.notes });
+        });
+        const project: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
+        return { project, missing, start };
+      };
+      const from = projectRef.current;
+      const placed = place(from);
+      skipped.push(...placed.missing);
+      const final = placed.project;
+      const start = placed.start;
+      if (hold) {
+        // "Full song": the sketch isn't shown; the full song is written from it and goes in as one change.
+        heldSketchRef.current = { from, project: final, place: (value) => place(value).project };
+      } else {
+        setHistory((value) => commit(value, final));
+        projectRef.current = final;
       }
-      const final: Project = { ...next, sketch: { plan: { title: plan.title, tempo: plan.tempo, beatsPerBar, key: plan.key, chords: plan.chords, feel: plan.feel }, startBar, parts, clipIds }, lyrics: previous.length ? undefined : next.lyrics };
-      setHistory((value) => commit(value, final));
-      // "Full song" can follow straight on, before React has rendered this change.
-      projectRef.current = final;
       setSelectedId(null);
       setEditingId(null);
       if (nameRef.current === "Untitled project") {
@@ -1096,9 +1119,9 @@ export default function TimelineEditor() {
   );
 
   /** Grows the sketch into intro, verses, choruses, a bridge and an outro; optionally with lyrics and a vocal melody. */
-  const makeFullSong = useCallback(
-    async (vocals: boolean, onStep: (text: string) => void) => {
-      const before = projectRef.current;
+  const growSong = useCallback(
+    async (held: HeldSketch | null, vocals: boolean, onStep: (text: string) => void) => {
+      const before = held?.project ?? projectRef.current;
       const sketch = before.sketch;
       if (!sketch) throw new Error("Write a sketch first.");
       const bar = barLength(before);
@@ -1176,7 +1199,9 @@ export default function TimelineEditor() {
         }
       }
 
-      const latest = projectRef.current !== before ? includeTracks(strip(projectRef.current), base) : base;
+      // Anything changed elsewhere in the project while the song was written is kept.
+      const current = projectRef.current;
+      const latest = held ? (current === held.from ? base : includeTracks(strip(held.place(current)), base)) : current !== before ? includeTracks(strip(current), base) : base;
       const tracks: SongTrack[] = sketch.parts.map((part) => ({ role: part.role, trackId: part.trackId, instrument: instruments[part.role] ?? part.instrument }));
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
       if (padTrack) tracks.push({ role: "pad", trackId: padTrack.id, instrument: "rstrings" });
@@ -1196,6 +1221,24 @@ export default function TimelineEditor() {
       return { bars: totalBars, skipped, lyrics: vocals ? lyrics ?? "" : "" };
     },
     [askAI, engine, writePart],
+  );
+  const makeFullSong = useCallback(
+    async (vocals: boolean, onStep: (text: string) => void) => {
+      // A sketch written for "Full song" and not shown yet: grow it, or show it if that fails.
+      const held = heldSketchRef.current;
+      heldSketchRef.current = null;
+      try {
+        return await growSong(held, vocals, onStep);
+      } catch (error) {
+        if (held) {
+          const kept = held.place(projectRef.current);
+          setHistory((value) => commit(value, kept));
+          projectRef.current = kept;
+        }
+        throw error;
+      }
+    },
+    [growSong],
   );
   /**
    * "Produce it": the full song is sent to ACE-Step (an open-source AI music model) and comes back as

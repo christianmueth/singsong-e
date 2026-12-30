@@ -16,8 +16,11 @@ const STEPS: { id: SketchStep; label: string }[] = [
 const EXAMPLES = ["Rainy late-night lo-fi", "Upbeat synth-pop", "Acoustic campfire folk", "Dark trap beat", "Hopeful cinematic strings", "Funky disco groove"];
 
 type Props = {
-  /** Writes the sketch, reporting each step; resolves with the plan and any parts that failed. */
-  onStart: (prompt: string, onStep: (step: SketchStep) => void) => Promise<{ plan: SongPlan; skipped: string[] }>;
+  /**
+   * Writes the sketch, reporting each step; resolves with the plan and any parts that failed. With
+   * `hold`, the sketch isn't shown: the full song is written from it next and appears in one go.
+   */
+  onStart: (prompt: string, onStep: (step: SketchStep) => void, hold?: boolean) => Promise<{ plan: SongPlan; skipped: string[] }>;
   /** The project's current sketch, if any (also after a reload). */
   sketch?: SketchInfo;
   /** Grows the sketch into a full song, instrumental or with lyrics and a vocal melody. */
@@ -40,6 +43,8 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
   const [songDone, setSongDone] = useState<{ bars: number; skipped: string[]; vocals: boolean } | null>(null);
   const [produceStep, setProduceStep] = useState<string | null>(null);
   const [produced, setProduced] = useState<number | null>(null);
+  // "Full song" chosen up front: writing it is one job, with no sketch shown along the way.
+  const [writingFull, setWritingFull] = useState(false);
   const busy = step !== null || songStep !== null || produceStep !== null;
 
   const produce = async () => {
@@ -92,20 +97,22 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
     setSongDone(null);
     setProduced(null);
     setStep("plan");
+    const full = length === "full";
+    setWritingFull(full);
     let written = false;
     try {
-      setResult(await onStart(text.trim(), setStep));
+      setResult(await onStart(text.trim(), setStep, full));
       written = true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The sketch couldn't be written.");
+      setError(failure instanceof Error ? failure.message : full ? "The song couldn't be written." : "The sketch couldn't be written.");
     } finally {
       setStep(null);
     }
     // "Full song" chosen up front: the sketch becomes the verse and the rest is written straight on.
-    if (written && length === "full") {
-      const full = await fullSong();
-      if (full && oneClick) await produce();
-    }
+    let done = false;
+    if (written && full) done = await fullSong();
+    setWritingFull(false);
+    if (done && oneClick) await produce();
   };
 
   const stepIndex = step ? STEPS.findIndex((item) => item.id === step) : -1;
@@ -191,18 +198,28 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
         ))}
       </div>
 
-      {step ? (
+      {step || writingFull ? (
         <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Progress">
-          {STEPS.map((item, index) => (
-            <li key={item.id} aria-current={index === stepIndex ? "step" : undefined} className={index < stepIndex ? "text-teal-200" : index === stepIndex ? "font-semibold text-white" : "text-slate-500"}>
-              {index < stepIndex ? "✓ " : index === stepIndex ? "… " : ""}
-              {item.label}
+          {STEPS.map((item, index) => {
+            // While the rest of a full song is written, the first steps are all done.
+            const current = step ? stepIndex : STEPS.length;
+            return (
+              <li key={item.id} aria-current={index === current ? "step" : undefined} className={index < current ? "text-teal-200" : index === current ? "font-semibold text-white" : "text-slate-500"}>
+                {index < current ? "✓ " : index === current ? "… " : ""}
+                {item.label}
+              </li>
+            );
+          })}
+          {writingFull ? (
+            <li aria-current={step ? undefined : "step"} className={step ? "text-slate-500" : "font-semibold text-white"}>
+              {step ? "" : "… "}
+              {!step && songStep && songStep !== "Starting" ? songStep : vocals ? "Chorus, bridge, lyrics and vocal melody" : "Chorus, bridge and the rest of the song"}
             </li>
-          ))}
+          ) : null}
         </ol>
       ) : null}
 
-      {sketch && !step ? (
+      {sketch && !step && !writingFull ? (
         <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-slate-200" role="status">
           <p>
             <span className="font-semibold text-white">{sketch.plan.title}</span> · {sketch.plan.tempo} BPM · {sketch.plan.key}
