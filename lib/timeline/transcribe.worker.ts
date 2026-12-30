@@ -6,10 +6,11 @@
 import "./worker-window";
 import * as tf from "@tensorflow/tfjs";
 import { addPitchBendsToNoteEvents, BasicPitch, noteFramesToTime, outputToNotesPoly } from "@spotify/basic-pitch";
-import type { TranscribeMessage, TranscribeRequest } from "./transcribe-shared";
+import type { TranscribeBackend, TranscribeMessage, TranscribeRequest } from "./transcribe-shared";
 
 const post = (message: TranscribeMessage) => (self as unknown as Worker).postMessage(message);
 let model: BasicPitch | null = null;
+let modelBackend: TranscribeBackend | null = null;
 let currentJob = 0;
 // Errors thrown outside the job's own try/catch (inside TensorFlow.js callbacks) still end the job.
 const failCurrent = (message: string) => {
@@ -18,26 +19,32 @@ const failCurrent = (message: string) => {
 self.addEventListener("unhandledrejection", (event) => failCurrent(event.reason instanceof Error ? event.reason.message : String(event.reason)));
 self.addEventListener("error", (event) => failCurrent(event.message));
 
-async function ready() {
-  if (model) return model;
-  // WebGL is much faster; fall back to the CPU where it isn't available in a worker.
-  try {
-    if (!(await tf.setBackend("webgl"))) throw new Error("no webgl");
-  } catch {
-    await tf.setBackend("cpu");
+async function ready(backend: TranscribeBackend) {
+  if (model && modelBackend === backend) return model;
+  // WebGL (the graphics card) is faster; the processor is used where it isn't available in a
+  // worker, or when asked for because the graphics card gave out.
+  let usable = false;
+  if (backend === "auto") {
+    try {
+      usable = await tf.setBackend("webgl");
+    } catch {
+      usable = false;
+    }
   }
+  if (!usable) await tf.setBackend("cpu");
   await tf.ready();
+  modelBackend = backend;
   model = new BasicPitch(tf.loadGraphModel(new URL("/models/basic-pitch/model.json", self.location.origin).href));
   await model.model;
   return model;
 }
 
 self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
-  const { id, samples, mode } = event.data;
+  const { id, samples, mode, backend = "auto" } = event.data;
   currentJob = id;
   try {
-    post({ type: "status", id, text: "Loading the note model" });
-    const basicPitch = await ready();
+    post({ type: "status", id, text: backend === "cpu" ? "Loading the note model (without the graphics card)" : "Loading the note model" });
+    const basicPitch = await ready(backend);
     const frames: number[][] = [];
     const onsets: number[][] = [];
     const contours: number[][] = [];

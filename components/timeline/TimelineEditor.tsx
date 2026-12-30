@@ -49,7 +49,7 @@ import {
   undo,
   updateTrack,
   addTrack,
-  removeTrack,
+  deleteTrack,
   withRoom,
   includeTracks,
   emptyTrackCount,
@@ -109,6 +109,8 @@ export default function TimelineEditor() {
   // The project's own designed instruments must be known before anything reads or plays them.
   registerCustomInstruments(project.customInstruments);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A selected track (its header clicked); a clip and a track aren't selected at once.
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [recording, setRecording] = useState(false);
   const [armedId, setArmedId] = useState("track-1");
@@ -521,6 +523,33 @@ export default function TimelineEditor() {
     apply((current) => deleteClip(current, selectedId));
     setSelectedId(null);
   }, [apply, selectedId]);
+
+  // Selecting a clip deselects the track.
+  useEffect(() => {
+    if (selectedId) setSelectedTrackId(null);
+  }, [selectedId]);
+
+  /** Deletes a track and its clips, with an Undo button in the notice. */
+  const removeTrackAndClips = useCallback(
+    (trackId: string) => {
+      const before = projectRef.current;
+      const track = before.tracks.find((item) => item.id === trackId);
+      if (!track) return;
+      const clipIds = new Set(before.clips.filter((clip) => clip.trackId === trackId).map((clip) => clip.id));
+      const after = deleteTrack(before, trackId);
+      setHistory((current) => commit(current, after));
+      if (armedId === trackId) setArmedId(after.tracks.find((item) => item.id !== trackId)?.id ?? after.tracks[0].id);
+      setSelectedTrackId(null);
+      if (selectedId && clipIds.has(selectedId)) setSelectedId(null);
+      if (editingId && clipIds.has(editingId)) setEditingId(null);
+      const what = clipIds.size ? ` and its ${clipIds.size === 1 ? "clip" : `${clipIds.size} clips`}` : "";
+      toast.success(`Deleted "${track.name}"${what}.`, {
+        // Undoes only while nothing else has changed since (otherwise Ctrl+Z steps back in order).
+        action: { label: "Undo", onClick: () => setHistory((current) => (current.present === after ? undo(current) : current)) },
+      });
+    },
+    [armedId, editingId, selectedId],
+  );
 
   // A running stem split stops when the editor closes.
   useEffect(
@@ -1377,12 +1406,17 @@ export default function TimelineEditor() {
         if (selectedId) {
           event.preventDefault();
           deleteSelected();
+        } else if (selectedTrackId) {
+          event.preventDefault();
+          removeTrackAndClips(selectedTrackId);
         }
+      } else if (event.key === "Escape" && selectedTrackId) {
+        setSelectedTrackId(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [apply, deleteSelected, selectedId, splitSelected, togglePlay, toggleRecord]);
+  }, [apply, deleteSelected, removeTrackAndClips, selectedId, selectedTrackId, splitSelected, togglePlay, toggleRecord]);
 
   /* ---------- Dragging clips and the ruler ---------- */
 
@@ -1477,6 +1511,7 @@ export default function TimelineEditor() {
   const beat = beatLength(project);
   const barCount = Math.ceil(totalSeconds / bar);
   const selected = project.clips.find((clip) => clip.id === selectedId) ?? null;
+  const selectedTrack = selected ? null : (project.tracks.find((track) => track.id === selectedTrackId) ?? null);
   const editingClip = project.clips.find((clip): clip is Clip & { midi: MidiData } => clip.id === editingId && Boolean(clip.midi));
   const editingTrack = editingClip ? project.tracks.find((track) => track.id === editingClip.trackId) : undefined;
 
@@ -1590,6 +1625,16 @@ export default function TimelineEditor() {
         <ToolButton label="Delete the selected clip (Delete)" onClick={deleteSelected} disabled={!selected}>
           <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </ToolButton>
+        {selectedTrack ? (
+          <button
+            type="button"
+            onClick={() => removeTrackAndClips(selectedTrack.id)}
+            title="Delete the selected track and its clips (Delete)"
+            className="rounded-full border border-red-400/40 bg-red-500/10 px-3 py-1.5 text-sm text-red-100 hover:bg-red-500/20"
+          >
+            Delete track: {selectedTrack.name}
+          </button>
+        ) : null}
         {selected?.midi ? (
           <button type="button" onClick={() => setEditingId(selected.id)} className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20">
             Edit notes
@@ -1656,7 +1701,17 @@ export default function TimelineEditor() {
             </label>
           </div>
           {project.tracks.map((track) => (
-            <div key={track.id} style={{ height: TRACK_H }} className="flex flex-col justify-center gap-1 border-b border-white/5 px-3">
+            <div
+              key={track.id}
+              style={{ height: TRACK_H }}
+              data-track-selected={selectedTrackId === track.id || undefined}
+              onClick={() => {
+                setSelectedTrackId(track.id);
+                setSelectedId(null);
+              }}
+              title="Click to select this track (Delete removes it)"
+              className={`flex flex-col justify-center gap-1 border-b border-white/5 px-3 ${selectedTrackId === track.id ? "bg-teal-300/10 shadow-[inset_3px_0_0_rgb(94,234,212)]" : "hover:bg-white/[0.03]"}`}
+            >
               <div className="flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: track.color, boxShadow: `0 0 8px ${track.color}` }} />
                 <input
@@ -1692,16 +1747,16 @@ export default function TimelineEditor() {
                     </option>
                   ))}
                 </select>
-                {project.tracks.length > 1 && !project.clips.some((clip) => clip.trackId === track.id) && (
+                {(project.tracks.length > 1 || project.clips.some((clip) => clip.trackId === track.id)) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (armedId === track.id) setArmedId(project.tracks.find((item) => item.id !== track.id)?.id ?? armedId);
-                      apply((current) => removeTrack(current, track.id));
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeTrackAndClips(track.id);
                     }}
-                    aria-label={`Remove ${track.name}`}
-                    title="Remove this empty track"
-                    className="ml-auto rounded px-1.5 text-xs text-slate-500 hover:bg-white/10 hover:text-white"
+                    aria-label={`Delete ${track.name}`}
+                    title="Delete this track and its clips"
+                    className="ml-auto rounded px-1.5 text-xs text-slate-500 hover:bg-red-500/20 hover:text-red-200"
                   >
                     ×
                   </button>
@@ -1752,6 +1807,7 @@ export default function TimelineEditor() {
                 }}
                 onPointerDown={(event) => {
                   setSelectedId(null);
+                  setSelectedTrackId(null);
                   seekTo(snapTime(projectRef.current, timeAtClientX(event.clientX)));
                 }}
               />

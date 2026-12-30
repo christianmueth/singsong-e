@@ -216,6 +216,29 @@ export function removeTrack(project: Project, id: string): Project {
   return { ...project, tracks: project.tracks.filter((track) => track.id !== id) };
 }
 
+/**
+ * Deletes a track together with its clips. Deleting the only track leaves one empty track, so a
+ * project always has somewhere to record. Sketch parts on the track are dropped too, so "Make it a
+ * full song" doesn't write onto a track that is gone.
+ */
+export function deleteTrack(project: Project, id: string): Project {
+  if (!project.tracks.some((track) => track.id === id)) return project;
+  const removed = new Set(project.clips.filter((clip) => clip.trackId === id).map((clip) => clip.id));
+  let tracks = project.tracks.filter((track) => track.id !== id);
+  if (!tracks.length) {
+    const highest = Math.max(0, ...project.tracks.map((track) => Number(/^track-(\d+)$/.exec(track.id)?.[1] ?? 0)));
+    tracks = [makeTrack(highest + 1)];
+  }
+  let sketch = project.sketch;
+  if (sketch) {
+    const parts = sketch.parts.filter((part) => part.trackId !== id);
+    sketch = parts.length ? { ...sketch, parts, clipIds: sketch.clipIds.filter((clipId) => !removed.has(clipId)) } : undefined;
+  }
+  const next: Project = { ...project, tracks, clips: project.clips.filter((clip) => !removed.has(clip.id)), sketch };
+  if (!sketch) delete next.sketch;
+  return next;
+}
+
 /** Adds tracks until `enough` is true or the track limit is reached (check `enough` again after). */
 export function withRoom(project: Project, enough: (value: Project) => boolean): Project {
   let next = project;

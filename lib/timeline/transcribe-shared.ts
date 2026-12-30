@@ -4,7 +4,14 @@ import type { Note } from "./model";
 export type TranscribeMode = "melody" | "bass" | "chords";
 export type RawNote = { start: number; duration: number; pitch: number; amplitude: number };
 
-export type TranscribeRequest = { id: number; samples: Float32Array; mode: TranscribeMode };
+/** "auto": the graphics card (WebGL) when it works, else the processor. "cpu": the processor only. */
+export type TranscribeBackend = "auto" | "cpu";
+export type TranscribeRequest = { id: number; samples: Float32Array; mode: TranscribeMode; backend?: TranscribeBackend };
+
+/** Whether a failure looks like the graphics card giving out (then the processor is tried). */
+export function isGpuFailure(message: string): boolean {
+  return !message || /webgl|context (was )?lost|shader|texture|gpu|backend|stopped responding|stopped unexpectedly/i.test(message);
+}
 export type TranscribeMessage =
   | { type: "status"; id: number; text: string }
   | { type: "progress"; id: number; percent: number }
