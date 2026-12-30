@@ -10,10 +10,9 @@ The live product entry points are the landing page at `/` and the studio at `/ap
 
 ## What the Project Includes
 
-- Song draft generation through `/api/workspace/song-studio`
-- Studio editing UI in `components/PremiumMusicStudio.tsx`
-- Optional real audio generation through `/api/workspace/music-generate`
-- Built-in synthetic fallback behavior so the studio is still demoable without external music infrastructure
+- The studio: a multitrack timeline in `components/timeline/TimelineEditor.tsx` (AI sketches and full songs, MIDI clips for 71 instruments, audio import and recording, stem splitting, mixing and WAV export; projects save in the browser)
+- Optional finished audio from ACE-Step on RunPod through `/api/workspace/produce`
+- Older endpoints from the previous studio (`/api/workspace/song-studio`, `music-generate`, `music-projects`) are no longer used by any page
 - Optional Clerk auth, Prisma persistence, and Stripe billing for premium flows
 
 ## Stack

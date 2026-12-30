@@ -6,8 +6,9 @@ import { TimelineEngine } from "@/lib/timeline/engine";
 import { SKETCH_BARS } from "@/lib/timeline/generate";
 import { getInstrument, isDrumKit } from "@/lib/timeline/instruments";
 import { parseTrySketch, projectFromSketch, saveTrySketch, type TrySketch as Sketch } from "@/lib/timeline/try-sketch";
+import { STUDIO_HREF } from "@/lib/site";
 
-const TIMELINE_HREF = "/app/workspace/timeline";
+const TIMELINE_HREF = STUDIO_HREF;
 const EXAMPLES = ["Rainy late-night lo-fi", "Sunny reggae groove", "Driving 80s synthwave", "Warm acoustic folk", "Dark trap beat with 808s", "Upbeat funk with slap bass"];
 const ROLE_NAMES = { drums: "Drums", bass: "Bass", chords: "Chords", melody: "Melody" } as const;
 const ROLE_COLORS = { drums: "#0d9488", bass: "#7c3aed", chords: "#ca8a04", melody: "#0284c7" } as const;
