@@ -68,6 +68,11 @@ export type SketchInfo = {
   /** Clips that belong to the sketch, or to the full song made from it. */
   clipIds: string[];
   full?: "instrumental" | "vocals";
+  /**
+   * Set once the song is produced: the finished audio replaces the written parts, whose tracks are
+   * removed (Undo brings them back). `instruments` keeps what the parts played, for producing again.
+   */
+  produced?: { clipId: string; instruments: string[] };
 };
 
 /** Tracks in a new project, and the most a project can have. */

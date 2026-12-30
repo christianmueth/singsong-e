@@ -54,7 +54,10 @@ export function cleanStructure(value: unknown): string[] | null {
     .map((item) => (typeof item === "string" ? item.trim() : ""))
     .map((item) => (/^\[.*\]$/.test(item) ? item : `[${item}]`))
     .filter((item) => /^\[[A-Za-z][A-Za-z0-9 '&/]{0,30}( - [A-Za-z][A-Za-z0-9 '&/]{0,30})?\]$/.test(item));
-  return tags.length >= 5 && tags.length <= 14 && tags.length === value.length ? tags : null;
+  if (!(tags.length >= 5 && tags.length <= 14 && tags.length === value.length)) return null;
+  // The song always ends with an outro, so it winds down instead of stopping mid-section.
+  if (!/^\[(outro|ending|coda)\b/i.test(tags[tags.length - 1])) tags.splice(Math.min(tags.length, 13), 1, "[Outro - fade out]");
+  return tags;
 }
 
 /** An instrumental's "lyrics": its section tags alone, one block each, so the music moves through sections. */
@@ -134,7 +137,7 @@ export function aceLyrics(lyrics: string, vocals: boolean): string {
     if (started && line.trim()) out.push(line.trim());
   }
   if (!started) return "[Instrumental]";
-  out.push("", "[outro]");
+  out.push("", "[outro - fade out]");
   return out.join("\n").slice(0, 4000);
 }
 
@@ -148,7 +151,7 @@ export function captionMessages(request: ProduceRequest) {
     "You write the style caption for an AI music model that produces finished, mixed songs. The caption is what most shapes the result, and specific words beat vague ones: write it like a producer describing a real record in this genre to the band and engineer.",
     "Return JSON with `caption`: one comma-separated description of 40-70 words covering, in this order: the sub-genre and its era (for example 'late-1970s hard rock' or '2010s neo-soul'); the core instruments with how they are played and their tone (for example 'crunchy overdriven rhythm guitar riffs', 'tight punchy acoustic drums with a driving straight-eighth hi-hat', 'syncopated slap bass', 'warm Rhodes chords'); the groove and time feel (straight, swung, shuffled, half-time, four-on-the-floor); " +
       (request.vocals ? "the lead vocal (for example 'gritty male rock vocal, belted chorus' or 'warm breathy female vocal, stacked harmonies'); " : "") +
-      "mood and energy; the production and mix texture (for example 'raw live-room sound', 'tape-saturated', 'wide polished modern mix'); and the arrangement arc (for example 'sparse intro, verses building into big anthemic choruses, a breakdown bridge, a guitar solo'), so the song is dynamic and develops instead of looping.",
+      "mood and energy; the production and mix texture (for example 'raw live-room sound', 'tape-saturated', 'wide polished modern mix'); and the arrangement arc (for example 'sparse intro, verses building into big anthemic choruses, a breakdown bridge, a guitar solo'), so the song is dynamic and develops instead of looping, ending with a real outro that winds down and resolves to the home chord (for example 'a gentle outro that resolves on a final ringing chord') instead of stopping abruptly.",
     "If the description names an artist, band or song, translate it into the sound that defines it: the sub-genre, era, instruments and playing techniques, groove, vocal style and production. Never write the name itself, of any real artist, band, producer or song.",
     "Don't put the tempo or key in the caption (they are set separately), don't combine conflicting styles, and don't lean on empty words like 'professional' or 'high quality'.",
     request.vocals

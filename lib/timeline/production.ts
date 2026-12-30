@@ -44,12 +44,22 @@ export function padNotes(chords: string[], bars: number, beatsPerBar: number, ve
       const nearest = options.filter((pitch) => !voicing.has(pitch)).sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0];
       if (nearest !== undefined) voicing.add(nearest);
     }
-    // Every chord tone is in the voicing at least once.
+    // Every chord tone is in the voicing at least once: a missing one takes the place of a doubled
+    // note (the one nearest to it), so a four-note chord moving to a triad keeps the whole triad.
     for (const tone of tones.slice(0, 4)) {
-      if (![...voicing].some((pitch) => pitch % 12 === tone)) {
-        const nearest = options.filter((pitch) => pitch % 12 === tone).sort((a, b) => Math.abs(a - 65) - Math.abs(b - 65))[0];
-        if (nearest !== undefined) voicing.add(nearest);
+      if ([...voicing].some((pitch) => pitch % 12 === tone)) continue;
+      const doubled = [...voicing].filter((pitch) => [...voicing].filter((other) => other % 12 === pitch % 12).length > 1);
+      const anchor = doubled.length ? doubled : [65];
+      let best: { pitch: number; replace?: number; distance: number } | undefined;
+      for (const pitch of options.filter((item) => item % 12 === tone && !voicing.has(item))) {
+        for (const replace of anchor) {
+          const distance = Math.abs(pitch - replace);
+          if (!best || distance < best.distance) best = { pitch, replace: doubled.length ? replace : undefined, distance };
+        }
       }
+      if (!best) continue;
+      if (best.replace !== undefined) voicing.delete(best.replace);
+      voicing.add(best.pitch);
     }
     const pitches = [...voicing].sort((a, b) => a - b).slice(0, 4);
     const start = bar * beatsPerBar;

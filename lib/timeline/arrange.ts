@@ -5,7 +5,7 @@
  */
 import { newId, type Clip, type InstrumentId, type Note } from "./model";
 import { padNotes, withCrash, withDynamics, withFill } from "./production";
-import type { Role } from "./theory";
+import { parseKey, type Role } from "./theory";
 
 export type PartNotes = Partial<Record<Role, Note[]>>;
 export type SongRole = Role | "vocal" | "pad";
@@ -16,7 +16,11 @@ type Section = {
   bars: number;
   source: "verse" | "chorus" | "bridge";
   roles: SongRole[];
-  fadeOut?: boolean;
+  /**
+   * The song's ending: the chorus hook comes back softly, then a cadence (V7 to the home chord) and a
+   * final chord held to the end, so the song closes instead of stopping.
+   */
+  ending?: boolean;
   /** Loudness of the section's parts, 1 as written: verses sit back so the choruses lift. */
   level: number;
   /** Drums end the section with a fill into the next one. */
@@ -46,9 +50,58 @@ export function songSections(vocals: boolean): Section[] {
     { name: "Verse 2", bars: 8, source: "verse", variant: "verse2", roles: [...main, "pad"], level: 0.9, fill: true },
     { name: "Chorus 2", bars: 8, source: "chorus", roles: [...main, "pad"], level: 1.02, crash: true, fill: true },
     { name: "Bridge", bars: 8, source: "bridge", roles: [...main, "pad"], level: 0.88, fill: true, breakdown: true },
-    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody", "pad"] : [...full, "pad"], level: 1.08, crash: true, lift: true },
-    { name: "Outro", bars: 4, source: "chorus", roles: ["chords", "bass", "pad"], fadeOut: true, level: 0.85 },
+    { name: "Chorus 3", bars: 8, source: "chorus", roles: vocals ? [...backing, "melody", "pad"] : [...full, "pad"], level: 1.08, crash: true, lift: true, fill: true },
+    { name: "Outro", bars: 6, source: "chorus", roles: [...full, "pad"], ending: true, level: 0.84, crash: true },
   ];
+}
+
+const NOTE_NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+
+/** The pitch of pitch class `pc` nearest to `near`. */
+const nearest = (pc: number, near: number) => {
+  const base = near - (((near - pc) % 12) + 12) % 12;
+  return near - base > 6 ? base + 12 : base;
+};
+
+const middle = (notes: Note[], fallback: number) => {
+  if (!notes.length) return fallback;
+  const sorted = notes.map((note) => note.pitch).sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+};
+
+/**
+ * The last two bars of a song in `key`: a V7 bar resolving to the home chord, held. Each part plays
+ * its own share in the register it already uses: the bass the roots, chords and pad the voicings,
+ * the melody 2 then 7 resolving to 1, the drums a fill into a final crash. Null for an unreadable key
+ * or a part with no part in the ending.
+ */
+export function cadenceNotes(role: SongRole, key: string | undefined, source: Note[], beatsPerBar: number, velocity = 84): Note[] | null {
+  const home = parseKey(key);
+  if (!home) return null;
+  const tonic = home.tonic;
+  const dominant = (tonic + 7) % 12;
+  const chords = [`${NOTE_NAMES[dominant]}7`, `${NOTE_NAMES[tonic]}${home.mode === "minor" ? "m" : ""}`];
+  const bar = beatsPerBar;
+  const at = (pitch: number, start: number, length: number, level = velocity) => ({ pitch, start, length: +length.toFixed(4), velocity: Math.max(1, Math.min(127, Math.round(level))) });
+  if (role === "chords" || role === "pad") {
+    const shift = role === "chords" ? Math.round((middle(source, 65) - 65) / 12) * 12 : 0;
+    return padNotes(chords, 2, bar, velocity).map((note) => ({ ...note, pitch: note.pitch + shift, length: note.start >= bar ? bar : note.length }));
+  }
+  if (role === "bass") {
+    const low = middle(source, 40);
+    return [at(nearest(dominant, low), 0, bar / 2 - 0.05), at(nearest(dominant, low), bar / 2, bar / 2 - 0.05, velocity * 0.9), at(nearest(tonic, low), bar, bar, velocity * 1.05)];
+  }
+  if (role === "melody") {
+    const lead = source.length ? source[source.length - 1].pitch : middle(source, 72);
+    const final = nearest(tonic, lead);
+    // 2 then the leading tone (the V7's third), resolving up to the tonic.
+    return [at(final + 2, 0, bar / 2 - 0.05, velocity * 0.9), at(final - 1, bar / 2, bar / 2 - 0.05, velocity * 0.95), at(final, bar, bar, velocity)];
+  }
+  if (role === "drums") {
+    const groove = source.filter((note) => note.start < bar - 1e-6);
+    return [...withFill(groove, bar, beatsPerBar), { pitch: 49, start: bar, length: bar, velocity: 112 }, { pitch: 36, start: bar, length: 0.5, velocity: 110 }].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+  }
+  return null;
 }
 
 export const songBars = (vocals: boolean) => songSections(vocals).reduce((sum, section) => sum + section.bars, 0);
@@ -89,6 +142,8 @@ export type SongInput = {
   /** Chord names per bar of each section, for the string pad. */
   chords?: { verse: string[]; chorus: string[]; bridge: string[] };
   vocals: boolean;
+  /** The song's key ("A minor"), for the closing cadence. */
+  key?: string;
   beatsPerBar: number;
   /** Seconds. */
   start: number;
@@ -111,18 +166,26 @@ export function buildSongClips(input: SongInput): Clip[] {
             ? padNotes(input.chords?.[section.source] ?? [], section.bars, input.beatsPerBar, section.name === "Verse 2" ? 58 : 74)
             : (section.variant && input[section.variant]?.[role]?.length ? input[section.variant]![role] : input[section.source][role]);
       if (!source?.length) continue;
-      // Outro: the start of the chorus, with its last chord held to the end.
-      let notes = sliceNotes(source, 0, beats);
+      // The ending: the chorus hook again, then the cadence (its last two bars).
+      const head = section.ending ? beats - 2 * input.beatsPerBar : beats;
+      let notes = sliceNotes(source, 0, head);
       if (role === "drums" && section.name === "Intro") notes = notes.filter((note) => CYMBALS.has(note.pitch));
       if (role === "drums" && section.breakdown) notes = breakdownDrums(notes, beats / 2, input.beatsPerBar);
       if (role === "melody" && section.lift) notes = octaveDouble(notes);
       if (role === "drums" && section.crash) notes = withCrash(notes);
       if (role === "drums" && section.fill) notes = withFill(notes, beats, input.beatsPerBar);
-      if (role !== "vocal") notes = withDynamics(notes, section.level);
-      if (section.fadeOut && notes.length) {
-        const lastStart = Math.max(...notes.map((note) => note.start));
-        notes = notes.map((note) => (note.start === lastStart ? { ...note, length: +(beats - note.start).toFixed(4) } : note));
+      if (section.ending) {
+        const reference = role === "drums" ? sliceNotes(source, 0, input.beatsPerBar) : notes.length ? notes : source;
+        const cadence = cadenceNotes(role, input.key, reference, input.beatsPerBar);
+        if (cadence) notes = [...notes, ...cadence.map((note) => ({ ...note, start: +(note.start + head).toFixed(4) }))];
+        else {
+          // A key that can't be read: the hook runs on and its last chord is held to the end.
+          notes = sliceNotes(source, 0, beats);
+          const lastStart = Math.max(...notes.map((note) => note.start));
+          notes = notes.map((note) => (note.start === lastStart ? { ...note, length: +(beats - note.start).toFixed(4) } : note));
+        }
       }
+      if (role !== "vocal") notes = withDynamics(notes, section.level);
       if (!notes.length) continue;
       const duration = section.bars * input.barSeconds;
       clips.push({
@@ -134,7 +197,8 @@ export function buildSongClips(input: SongInput): Clip[] {
         offset: 0,
         duration,
         fadeIn: 0,
-        fadeOut: section.fadeOut ? duration * 0.9 : 0,
+        // The final chord rings and dies away over its bar instead of being cut off.
+        fadeOut: section.ending ? input.barSeconds * 0.7 : 0,
         midi: { instrument: track.instrument, notes },
       });
     }

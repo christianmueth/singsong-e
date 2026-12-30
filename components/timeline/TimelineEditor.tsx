@@ -70,6 +70,8 @@ const RULER_H = 30;
 const LATENCY_KEY = "singsong-e:timeline-latency-ms";
 /** Set once someone has agreed to clips being uploaded for cloud stem splitting. */
 const CLOUD_STEMS_OK = "singsong-e:cloud-stems-ok";
+/** Seconds the music model gets past the song's last bar, so its ending can ring out; faded at the end. */
+const PRODUCE_TAIL = 4;
 
 type Drag =
   | { kind: "move" | "trim-start" | "trim-end" | "fade-in" | "fade-out"; clip: Clip; before: Project; x: number; laneTop: number }
@@ -1237,7 +1239,7 @@ export default function TimelineEditor() {
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
       if (padTrack) tracks.push({ role: "pad", trackId: padTrack.id, instrument: "rstrings" });
       const chords = { verse: sketch.plan.chords, chorus: sections.chorus.chords, bridge: sections.bridge.chords };
-      const clips = buildSongClips({ tracks, verse, verse2, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
+      const clips = buildSongClips({ tracks, verse, verse2, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, key: sketch.plan.key, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
       let next = clips.reduce((value, clip) => addClip(value, clip), latest);
       if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody", ...ROLE_MIX.vocal });
       if (padTrack && /^Track \d+$/.test(padTrack.name) && clips.some((clip) => clip.trackId === padTrack.id)) next = updateTrack(next, padTrack.id, { name: "Strings", ...ROLE_MIX.pad });
@@ -1284,12 +1286,14 @@ export default function TimelineEditor() {
       const bar = barLength(before);
       const start = (sketch.startBar - 1) * bar;
       const songClips = before.clips.filter((clip) => sketch.clipIds.includes(clip.id));
-      const instruments = [...new Set(songClips.flatMap((clip) => (clip.midi && clip.midi.instrument !== "choir" ? [instrumentLabel(clip.midi.instrument).replace(/\s*\((recorded|AI)\)/g, "")] : [])))];
+      const instruments = songClips.length
+        ? [...new Set(songClips.flatMap((clip) => (clip.midi && clip.midi.instrument !== "choir" ? [instrumentLabel(clip.midi.instrument).replace(/\s*\((recorded|AI)\)/g, "")] : [])))]
+        : (sketch.produced?.instruments ?? []);
       onStep("Sending the song to the music studio");
       const begin = await fetch("/api/workspace/produce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, description: sketch.plan.prompt ?? "", style: sketch.plan.style ?? "", instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar) }),
+        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, description: sketch.plan.prompt ?? "", style: sketch.plan.style ?? "", instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar + PRODUCE_TAIL) }),
       });
       const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string; service?: string } | null;
       if (!job?.ok || !job.job) throw new Error(job?.error ?? "The music model couldn't be reached. Try again in a moment.");
@@ -1334,15 +1338,30 @@ export default function TimelineEditor() {
       await wake();
       const buffer = await engine.decode(await download.arrayBuffer());
       const bufferId = registerBuffer(buffer);
-      let next = withRoom(projectRef.current, (value) => value.tracks.some((track) => !value.clips.some((clip) => clip.trackId === track.id)));
-      const track = next.tracks.find((item) => !next.clips.some((clip) => clip.trackId === item.id));
+      // The finished audio replaces the written parts: their clips go, and so do their tracks once
+      // empty (a track that also holds the person's own clips stays). Producing again replaces the
+      // last produced audio, on the same track. One Undo brings everything back.
+      let next = projectRef.current;
+      const current = next.sketch;
+      const liveSongClips = next.clips.filter((clip) => current?.clipIds.includes(clip.id));
+      const songTracks = new Set([...liveSongClips.map((clip) => clip.trackId), ...(current?.parts ?? []).map((part) => part.trackId)]);
+      const previous = current?.produced ? next.clips.find((clip) => clip.id === current.produced!.clipId) : undefined;
+      next = { ...next, clips: next.clips.filter((clip) => clip !== previous && !liveSongClips.includes(clip)) };
+      const isEmpty = (value: Project, trackId: string) => !value.clips.some((clip) => clip.trackId === trackId);
+      for (const trackId of songTracks) if (isEmpty(next, trackId) && next.tracks.length > 1) next = { ...next, tracks: next.tracks.filter((item) => item.id !== trackId) };
+      next = withRoom(next, (value) => value.tracks.some((track) => isEmpty(value, track.id)));
+      const track = (previous && next.tracks.find((item) => item.id === previous.trackId && isEmpty(next, item.id))) ?? next.tracks.find((item) => isEmpty(next, item.id));
       if (!track) throw new Error(`There's no empty track for the produced song (the project has the most tracks it can, ${MAX_TRACKS}). Clear one and try again.`);
-      next = addClip(next, { id: newId("clip"), trackId: track.id, bufferId, name: `Produced: ${sketch.plan.title}`, start, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: 0 });
+      const clipId = newId("clip");
+      next = addClip(next, { id: clipId, trackId: track.id, bufferId, name: `Produced: ${sketch.plan.title}`, start, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: Math.min(PRODUCE_TAIL, buffer.duration / 10) });
       next = updateTrack(next, track.id, { name: "Produced (AI)", effect: undefined, volume: 1, pan: 0, mute: false });
-      for (const trackId of new Set(songClips.map((clip) => clip.trackId))) next = updateTrack(next, trackId, { mute: true });
+      if (current) next = { ...next, sketch: { ...current, clipIds: [], produced: { clipId, instruments } } };
       const final = next;
       setHistory((value) => commit(value, final));
       projectRef.current = final;
+      setSelectedId(null);
+      setEditingId(null);
+      setArmedId((armed) => (final.tracks.some((item) => item.id === armed) ? armed : track.id));
       engine.seek(final, start);
       return { seconds: buffer.duration };
     },

@@ -232,12 +232,14 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
             <button type="button" onClick={onPlay} className="rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200">
               ▶ Play it
             </button>
-            <span className="text-xs text-slate-400">Double-click a part to edit its notes. Undo removes the whole {sketch.full ? "song" : "sketch"}.</span>
+            <span className="text-xs text-slate-400">
+              {sketch.produced ? "The finished audio is on the \"Produced (AI)\" track. Undo brings back the written parts to edit." : `Double-click a part to edit its notes. Undo removes the whole ${sketch.full ? "song" : "sketch"}.`}
+            </span>
           </div>
-          <fieldset className="mt-3 border-t border-white/10 pt-3" disabled={busy}>
+          <fieldset className={`mt-3 border-t border-white/10 pt-3 ${sketch.produced ? "hidden" : ""}`} disabled={busy}>
             <legend className="sr-only">Make it a full song</legend>
             <p className="text-sm text-white">
-              {sketch.full ? "Full song: intro, verses, choruses, a bridge and an outro, with strings that come in as it builds." : "Make it a full song: intro, verses, choruses, a bridge and an outro (56 bars), with strings that come in as it builds."}
+              {sketch.full ? "Full song: intro, verses, choruses, a bridge and an outro, with strings that come in as it builds." : "Make it a full song: intro, verses, choruses, a bridge and an outro that resolves to a final chord (58 bars), with strings that come in as it builds."}
             </p>
             <div className={`mt-1.5 flex-wrap gap-x-4 gap-y-1 text-sm ${length === "full" ? "hidden" : "flex"}`}>
               <label className="flex items-center gap-1.5">
@@ -263,11 +265,11 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
                 Produce it: turn this song into finished audio{sketch.full === "vocals" ? " with a sung vocal" : ""}, made by ACE-Step, an open-source AI music model. It follows your song&apos;s style, tempo, key{sketch.full === "vocals" ? ", sections and lyrics" : " and sections"}, and plays its own performance of them. Takes a minute or two, or a few minutes more when the music studio has to start up first.
               </p>
               <button type="button" disabled={busy} onClick={() => void produce()} className="mt-2 rounded-full bg-teal-300 px-4 py-1.5 text-sm font-semibold text-slate-950 hover:bg-teal-200 disabled:opacity-50">
-                {produceStep ? `${produceStep}…` : produced !== null ? "Produce it again" : "Produce this song"}
+                {produceStep ? `${produceStep}…` : produced !== null || sketch.produced ? "Produce it again" : "Produce this song"}
               </button>
               {produced !== null ? (
                 <p className="mt-2 text-teal-100">
-                  Done: {Math.round(produced)} seconds of finished audio on the &quot;Produced (AI)&quot; track. Your song&apos;s own tracks are muted so you hear it alone; unmute them to compare, or press Undo to remove it.
+                  Done: {Math.round(produced)} seconds of finished audio on the &quot;Produced (AI)&quot; track, in place of the written parts. Press Undo to bring the parts back; producing again replaces the audio.
                 </p>
               ) : null}
             </div>
