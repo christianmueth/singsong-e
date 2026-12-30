@@ -94,12 +94,81 @@ export function bandOnsets(samples: Float32Array, rate: number, minGap = 0.07): 
 }
 
 /**
+ * The exact moment a hit starts, to within a couple of milliseconds. The coarse detector finds a
+ * hit to within a window (and a kick's thump builds up more slowly than its beater's click, so it
+ * reads late); this looks from 50 ms before to 30 ms after for the steepest jump in fine energy
+ * (3 ms windows) of the sum of the bands that drum sounds in.
+ */
+function refine(signals: Float32Array[], time: number, rate: number) {
+  const SIZE = 64;
+  const STEP = 32;
+  const length = signals[0].length;
+  const from = Math.max(0, Math.round((time - 0.05) * rate));
+  const to = Math.min(length - SIZE, Math.round((time + 0.03) * rate));
+  if (to <= from) return time;
+  const energy: number[] = [];
+  const starts: number[] = [];
+  // Four windows of context before the search range, so a jump right at its start still counts.
+  for (let start = Math.max(0, from - 4 * STEP); start <= to; start += STEP) {
+    let sum = 0;
+    for (let i = start; i < start + SIZE; i++) {
+      let value = 0;
+      for (const signal of signals) value += signal[i];
+      sum += value * value;
+    }
+    energy.push(10 * Math.log10(sum / SIZE + 1e-10));
+    starts.push(start);
+  }
+  let best = -1;
+  let bestRise = 0;
+  for (let k = 1; k < energy.length; k++) {
+    if (starts[k] < from) continue;
+    let floor = energy[k - 1];
+    for (let j = Math.max(0, k - 4); j < k; j++) floor = Math.min(floor, energy[j]);
+    const rise = energy[k] - floor;
+    if (rise > bestRise) {
+      bestRise = rise;
+      best = k;
+    }
+  }
+  // No clear jump: keep the coarse time. The attack entered the window near its end.
+  return best < 0 || bestRise < 6 ? time : (starts[best] + SIZE - STEP / 2) / rate;
+}
+
+/** Whether a band stays within `db` of its level for the next `seconds` (a held note, not a hit). */
+function sustains(band: Band, time: number, db: number, seconds: number) {
+  const level = levelAt(band, time);
+  const from = Math.ceil((time * band.rate - WINDOW / 2) / HOP + (0.06 * band.rate) / HOP);
+  const to = Math.min(band.env.length - 1, Math.floor((time * band.rate - WINDOW / 2) / HOP + (seconds * band.rate) / HOP));
+  if (to <= from) return false;
+  for (let i = from; i <= to; i++) if (band.env[i] < level - db) return false;
+  return true;
+}
+
+/** Whether a band jumps by 6 dB at `time` over its level 30-60 ms before (silence before the start counts). */
+function jumps(band: Band, time: number) {
+  const level = levelAt(band, time);
+  if (level < band.loud - 24) return false;
+  const centre = (time * band.rate - WINDOW / 2) / HOP;
+  const from = Math.floor(centre - (0.06 * band.rate) / HOP);
+  const to = Math.ceil(centre - (0.03 * band.rate) / HOP);
+  // Within the first window there is no "before" to compare with.
+  if (to < 1) return true;
+  let before = -200;
+  for (let i = Math.max(0, from); i <= to; i++) before = Math.max(before, band.env[i]);
+  return level - before >= 6;
+}
+
+/**
  * Kick, snare and hi-hat hits from the four bands.
- * - Kick: a rise in the sub band, loud for that band (a snare's or tom's sub is much quieter).
+ * - Kick: a rise in the sub band, loud for that band (a snare's or tom's sub is much quieter),
+ *   that dies away like a drum or comes with a click. A low rise that holds with no click is a
+ *   bass note that leaked into the drum stem.
  * - Snare: a rise in the body band with a loud body and a loud crack (a kick has the body but
  *   almost no crack; a hi-hat has the crack but almost no body).
  * - Hi-hat: a rise in the air band that isn't a snare's wires. A hat played exactly with a snare
  *   can't be told apart from the snare's own wires, so it is left out; one with a kick is kept.
+ * Each hit's time is then sharpened to the moment its attack starts.
  */
 export function detectDrumHits(bands: DrumBands, rate = DRUM_RATE): DrumHit[] {
   const sub = prepare(bands.sub, rate);
@@ -107,9 +176,12 @@ export function detectDrumHits(bands: DrumBands, rate = DRUM_RATE): DrumHit[] {
   const crack = prepare(bands.crack, rate);
   const air = prepare(bands.air, rate);
   const hits: DrumHit[] = [];
+  // A beater's click is high: a bass note's start reaches the body band but hardly the crack or air.
+  const clickNear = (time: number) => [crack, air].some((band) => jumps(band, time));
   for (const time of onsets(sub, 0.09)) {
     const level = levelAt(sub, time);
     if (level < sub.loud - 10) continue;
+    if (sustains(sub, time, 3, 0.25) && !clickNear(time)) continue;
     hits.push({ time, pitch: KICK, strength: strengthOf(sub, level) });
   }
   const snares: number[] = [];
@@ -128,23 +200,80 @@ export function detectDrumHits(bands: DrumBands, rate = DRUM_RATE): DrumHit[] {
     if (level < air.loud - 10 && kicks.some((kick) => Math.abs(kick - time) < 0.035)) continue;
     hits.push({ time, pitch: HAT, strength: strengthOf(air, level) });
   }
+  const sounds: Record<number, Float32Array[]> = {
+    [KICK]: [bands.sub, bands.body, bands.crack],
+    [SNARE]: [bands.body, bands.crack, bands.air],
+    [HAT]: [bands.crack, bands.air],
+  };
+  for (const hit of hits) hit.time = +refine(sounds[hit.pitch], hit.time, rate).toFixed(4);
   return hits.sort((a, b) => a.time - b.time || a.pitch - b.pitch);
 }
 
-/** Hits (seconds) → drum notes (beats), on a 1/16 grid, one of each drum per grid step. */
+const GRID = 0.25;
+
+/**
+ * Where the song's own 1/16 grid sits near each hit, as a fraction of a step (-0.5..0.5), or null
+ * where the hits nearby don't follow a steady 1/16 grid at this tempo (a different tempo, swing,
+ * a fill). Found from the hits within 3 seconds, so a song that drifts a little still lines up.
+ */
+function localGrid(hits: DrumHit[], beat: number): (number | null)[] {
+  const step = GRID * beat;
+  const angle = hits.map((hit) => (2 * Math.PI * hit.time) / step);
+  return hits.map((hit) => {
+    let x = 0;
+    let y = 0;
+    let weight = 0;
+    let count = 0;
+    for (let j = 0; j < hits.length; j++) {
+      if (Math.abs(hits[j].time - hit.time) > 3) continue;
+      const w = 0.3 + hits[j].strength;
+      x += w * Math.cos(angle[j]);
+      y += w * Math.sin(angle[j]);
+      weight += w;
+      count++;
+    }
+    // At least 6 hits that agree closely (resultant length 0.8 ≈ within ±1/12 of a step).
+    if (count < 6 || Math.hypot(x, y) / weight < 0.8) return null;
+    return Math.atan2(y, x) / (2 * Math.PI);
+  });
+}
+
+/**
+ * Hits (seconds) → drum notes (beats). With `quantize`, each hit snaps to the 1/16 grid of the
+ * song's own beat where the hits around it follow one, so the notes tidy up but still line up
+ * with the audio, whether or not the song starts on the project's grid. Where the song's beat
+ * matches the project's grid to within 12 ms, notes land exactly on the project's grid. Hits
+ * that don't follow a grid keep their real time. One of each drum per moment.
+ */
 export function drumNotes(hits: DrumHit[], tempo: number, quantize = true): Note[] {
   const beat = 60 / tempo;
-  const grid = 0.25;
-  const seen = new Map<string, Note>();
-  for (const hit of hits) {
-    const start = quantize ? Math.round(hit.time / beat / grid) * grid : hit.time / beat;
+  const sorted = [...hits].sort((a, b) => a.time - b.time);
+  const phases = quantize ? localGrid(sorted, beat) : sorted.map(() => null);
+  const notes: Note[] = [];
+  const last = new Map<number, Note>();
+  sorted.forEach((hit, index) => {
+    const exact = hit.time / beat;
+    let phase = phases[index];
+    if (phase !== null && Math.abs(phase) * GRID * beat < 0.012) phase = 0;
+    let start = exact;
+    if (phase !== null) {
+      const snapped = (Math.round(exact / GRID - phase) + phase) * GRID;
+      // Snap only hits that sit close to a grid line (within a fifth of a step).
+      if (Math.abs(snapped - exact) <= GRID * 0.2) start = snapped;
+    }
+    start = +Math.max(0, start).toFixed(4);
     const velocity = Math.round(Math.min(127, Math.max(30, 50 + hit.strength * 75)));
-    const key = `${hit.pitch}@${start.toFixed(4)}`;
-    const existing = seen.get(key);
-    if (existing && existing.velocity >= velocity) continue;
-    seen.set(key, { pitch: hit.pitch, start: +Math.max(0, start).toFixed(4), length: grid, velocity });
-  }
-  return [...seen.values()].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+    const previous = last.get(hit.pitch);
+    // Two hits of one drum closer than a 1/32 note (or on the same grid step) are one hit.
+    if (previous && start - previous.start < GRID / 2 - 1e-6) {
+      if (velocity > previous.velocity) previous.velocity = velocity;
+      return;
+    }
+    const note: Note = { pitch: hit.pitch, start, length: GRID, velocity };
+    notes.push(note);
+    last.set(hit.pitch, note);
+  });
+  return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
 /** The filters for each band, shared by the browser helper and the tests: [type, frequency] pairs. */
