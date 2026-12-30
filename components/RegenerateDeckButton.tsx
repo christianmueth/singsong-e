@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
+import { numberToast } from "@/lib/confirm-toast";
 import { useRouter } from "next/navigation";
 
 export default function RegenerateDeckButton({ deckId }: { deckId: string }) {
@@ -9,8 +10,8 @@ export default function RegenerateDeckButton({ deckId }: { deckId: string }) {
 
   async function onClick() {
     if (busy) return;
-    const count = Number(prompt("How many new study prompts should this set add? (5-50)", "12"));
-    if (!count || isNaN(count)) return;
+    const count = await numberToast("How many new study prompts should this set add?", { min: 5, max: 50, initial: 12, confirmLabel: "Add" });
+    if (!count) return;
 
     setBusy(true);
     const t = toast.loading("Refreshing study focus...");
@@ -24,8 +25,8 @@ export default function RegenerateDeckButton({ deckId }: { deckId: string }) {
       if (!res.ok) throw new Error(json?.error || "Failed");
       toast.success(`Added ${json.added} new study prompts`);
       router.refresh();
-    } catch (e: any) {
-      toast.error(e?.message || "Could not refresh study focus");
+    } catch (e) {
+      toast.error((e instanceof Error && e.message) || "Could not refresh study focus");
     } finally {
       toast.dismiss(t); setBusy(false);
     }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 
 function markdownToHtml(markdown: string): string {
   let html = markdown
@@ -80,7 +81,7 @@ export default function StudyNotesViewClient() {
         <button
           onClick={() => {
             navigator.clipboard.writeText(notes);
-            alert("Session brief copied to your clipboard.");
+            toast.success("Session brief copied to your clipboard.");
           }}
           className="px-4 py-2 border rounded hover:bg-gray-50"
         >

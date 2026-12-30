@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
+import { confirmToast } from "@/lib/confirm-toast";
 import { useRouter } from "next/navigation";
 
 export default function DeleteCardButton({ cardId }: { cardId: string }) {
@@ -9,7 +10,7 @@ export default function DeleteCardButton({ cardId }: { cardId: string }) {
 
   async function onDelete() {
     if (busy) return;
-    if (!confirm("Remove this study prompt?")) return;
+    if (!(await confirmToast("Remove this study prompt?", { confirmLabel: "Remove", danger: true }))) return;
 
     setBusy(true);
     try {
@@ -17,8 +18,8 @@ export default function DeleteCardButton({ cardId }: { cardId: string }) {
       if (!res.ok) throw new Error("We couldn't remove this study prompt.");
       toast.success("Study prompt removed");
       router.refresh(); // ✅ re-renders the server page without a function prop
-    } catch (e: any) {
-      toast.error(e?.message || "We couldn't remove this study prompt.");
+    } catch (e) {
+      toast.error((e instanceof Error && e.message) || "We couldn't remove this study prompt.");
       setBusy(false);
     }
   }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
+import { confirmToast } from "@/lib/confirm-toast";
 import { EFFECTS } from "@/lib/timeline/effects";
 import { projectFromSketch, takeTrySketch, type TrySketch } from "@/lib/timeline/try-sketch";
 import { registerCustomInstruments, sanitizeCustom, type DesignResult } from "@/lib/timeline/custom-instruments";
@@ -345,7 +346,7 @@ export default function TimelineEditor() {
 
   const removeProject = useCallback(
     async (id: string, name: string) => {
-      if (!window.confirm(`Delete "${name}" and its audio from this browser? This can't be undone.`)) return;
+      if (!(await confirmToast(`Delete "${name}"?`, { description: "Its audio is removed from this browser too. This can't be undone.", confirmLabel: "Delete", danger: true }))) return;
       try {
         await deleteProject(id);
         const rest = (await listProjects()).filter((item) => item.id !== id);
@@ -686,7 +687,11 @@ export default function TimelineEditor() {
         }
       })();
       if (!agreed) {
-        if (!window.confirm("Stem splitting runs Demucs, an open-source AI model, on a cloud GPU, so nothing heavy runs on this computer. The clip is uploaded to SingSong-E's storage for the split and deleted once the stems are in your studio. Continue?")) return;
+        const ok = await confirmToast("Split this clip into stems in the cloud?", {
+          description: "Demucs, an open-source AI model, runs on a cloud GPU, so nothing heavy runs on this computer. The clip is uploaded to SingSong-E's storage for the split and deleted once the stems are in your studio.",
+          confirmLabel: "Split it",
+        });
+        if (!ok) return;
         try {
           localStorage.setItem(CLOUD_STEMS_OK, "1");
         } catch {
@@ -695,7 +700,10 @@ export default function TimelineEditor() {
       }
     } else if (
       !(await modelCached()) &&
-      !window.confirm(`Stem splitting uses Demucs, an open-source AI model that runs on your own computer, so your music isn't uploaded. It downloads once (about ${MODEL_MB} MB) and then stays in this browser. Download it now?`)
+      !(await confirmToast(`Download the stem splitter (about ${MODEL_MB} MB)?`, {
+        description: "Stem splitting uses Demucs, an open-source AI model that runs on your own computer, so your music isn't uploaded. It downloads once and then stays in this browser.",
+        confirmLabel: "Download",
+      }))
     )
       return;
     const projectId = projectIdRef.current;
