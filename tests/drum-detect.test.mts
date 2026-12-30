@@ -126,6 +126,26 @@ test("silence gives no hits", () => {
   assert.deepEqual(drums.detectDrumHits({ sub: silent, body: silent, crack: silent, air: silent }), []);
 });
 
+test("a tuned thump without a snare's crack is a tom, at the right height, even with a hi-hat ringing", () => {
+  const mix = new Float32Array(Math.round(3.3 * RATE));
+  const random = noise(3);
+  // A kick, then toms low to high (the last with a hi-hat just before it), then a snare and a kick.
+  kick(mix, 0.1, random);
+  for (const [time, frequency] of [[0.6, 135], [1.1, 170], [1.6, 230]]) add(mix, time, frequency, 0.6, 0.08, random);
+  hat(mix, 1.585, random);
+  snare(mix, 2.1, random);
+  kick(mix, 2.6, random);
+  const hits = drums.detectDrumHits(split(mix));
+  const summary = hits.map((hit) => `${hit.time.toFixed(3)}:${hit.pitch}`).join(" ");
+  const at = (time: number) => hits.filter((hit) => Math.abs(hit.time - time) < 0.03 && hit.pitch !== drums.HAT).map((hit) => hit.pitch);
+  assert.deepEqual(at(0.1), [drums.KICK], summary);
+  assert.deepEqual(at(0.6), [drums.LOW_TOM], summary);
+  assert.deepEqual(at(1.1), [drums.MID_TOM], summary);
+  assert.deepEqual(at(1.6), [drums.HIGH_TOM], summary);
+  assert.deepEqual(at(2.1), [drums.SNARE], summary);
+  assert.deepEqual(at(2.6), [drums.KICK], summary);
+});
+
 test("hit times are exact to a few milliseconds, kicks included", () => {
   const { bands, truth } = beat({ hatsOnBeats: true });
   const hits = drums.detectDrumHits(bands);

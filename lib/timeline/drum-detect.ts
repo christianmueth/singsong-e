@@ -1,5 +1,5 @@
 /**
- * Drum hits from audio: kick, snare and hi-hat, for "Convert to notes" on a drum track or stem.
+ * Drum hits from audio: kick, snare, hi-hat and toms, for "Convert to notes" on a drum track or stem.
  *
  * The pitch detector used for melodies and bass lines listens for pitched notes, and drums have
  * none, so drums get their own detector. The audio is split into four bands, and a hit is a
@@ -19,6 +19,9 @@ export const DRUM_RATE = 22050;
 export const KICK = 36;
 export const SNARE = 38;
 export const HAT = 42;
+export const LOW_TOM = 43;
+export const MID_TOM = 47;
+export const HIGH_TOM = 50;
 
 export type DrumBands = { sub: Float32Array; body: Float32Array; crack: Float32Array; air: Float32Array };
 export type DrumHit = { time: number; pitch: number; strength: number };
@@ -145,6 +148,15 @@ function sustains(band: Band, time: number, db: number, seconds: number) {
   return true;
 }
 
+/** A tom's pitch (Hz): zero crossings of the body band from 5 to 45 ms after the hit. */
+function pitchOf(signal: Float32Array, time: number, rate: number) {
+  const from = Math.max(1, Math.round((time + 0.005) * rate));
+  const to = Math.min(signal.length, Math.round((time + 0.045) * rate));
+  let crossings = 0;
+  for (let i = from; i < to; i++) if (signal[i - 1] < 0 !== signal[i] < 0) crossings++;
+  return to > from ? crossings / 2 / ((to - from) / rate) : 0;
+}
+
 /** Whether a band jumps by 6 dB at `time` over its level 30-60 ms before (silence before the start counts). */
 function jumps(band: Band, time: number) {
   const level = levelAt(band, time);
@@ -164,8 +176,9 @@ function jumps(band: Band, time: number) {
  * - Kick: a rise in the sub band, loud for that band (a snare's or tom's sub is much quieter),
  *   that dies away like a drum or comes with a click. A low rise that holds with no click is a
  *   bass note that leaked into the drum stem.
- * - Snare: a rise in the body band with a loud body and a loud crack (a kick has the body but
- *   almost no crack; a hi-hat has the crack but almost no body).
+ * - Snare: a rise in the body band with a loud body and a crack nearly as loud (a kick has the
+ *   body but almost no crack; a hi-hat has the crack but almost no body).
+ * - Tom: a rise in the body band with little crack that dies away: low, mid or high by its pitch.
  * - Hi-hat: a rise in the air band that isn't a snare's wires. A hat played exactly with a snare
  *   can't be told apart from the snare's own wires, so it is left out; one with a kick is kept.
  * Each hit's time is then sharpened to the moment its attack starts.
@@ -184,14 +197,34 @@ export function detectDrumHits(bands: DrumBands, rate = DRUM_RATE): DrumHit[] {
     if (sustains(sub, time, 3, 0.25) && !clickNear(time)) continue;
     hits.push({ time, pitch: KICK, strength: strengthOf(sub, level) });
   }
+  const kicks = hits.map((hit) => hit.time);
   const snares: number[] = [];
   for (const time of onsets(body, 0.08)) {
     const level = levelAt(body, time);
-    if (level < body.loud - 10 || levelAt(crack, time) < crack.loud - 12) continue;
-    snares.push(time);
-    hits.push({ time, pitch: SNARE, strength: Math.max(strengthOf(body, level), strengthOf(crack, levelAt(crack, time))) });
+    if (level < body.loud - 10) continue;
+    // With a kick, the body band carries the kick's own boom: something else is there only when
+    // the body is about as loud as the kick's thump.
+    if (kicks.some((kick) => Math.abs(kick - time) < 0.035) && level < levelAt(sub, time) - 2) continue;
+    // A snare cracks nearly as loud as its shell; a tom is a tuned thump with little crack. (The
+    // air band can't tell them apart: a hi-hat often rings with a tom.)
+    const crackLevel = levelAt(crack, time);
+    if (crackLevel >= level - 15) {
+      if (crackLevel < crack.loud - 12) continue;
+      snares.push(time);
+      hits.push({ time, pitch: SNARE, strength: Math.max(strengthOf(body, level), strengthOf(crack, crackLevel)) });
+      continue;
+    }
+    // A tom, unless it is a held note (leaked bass or chords).
+    if (sustains(body, time, 3, 0.25)) continue;
+    const frequency = pitchOf(bands.body, time, rate);
+    hits.push({ time, pitch: frequency < 150 ? LOW_TOM : frequency < 200 ? MID_TOM : HIGH_TOM, strength: strengthOf(body, level) });
+    // A low tom reaches the sub band too: a "kick" at the same moment that is quieter there than
+    // the tom is above it was the tom.
+    if (level > levelAt(sub, time) + 3) {
+      const kick = hits.findIndex((hit) => hit.pitch === KICK && Math.abs(hit.time - time) < 0.035);
+      if (kick >= 0) hits.splice(kick, 1);
+    }
   }
-  const kicks = hits.map((hit) => hit.time);
   for (const time of onsets(air, 0.06)) {
     const level = levelAt(air, time);
     if (level < air.loud - 18) continue;
@@ -200,10 +233,14 @@ export function detectDrumHits(bands: DrumBands, rate = DRUM_RATE): DrumHit[] {
     if (level < air.loud - 10 && kicks.some((kick) => Math.abs(kick - time) < 0.035)) continue;
     hits.push({ time, pitch: HAT, strength: strengthOf(air, level) });
   }
+  const tom = [bands.sub, bands.body, bands.crack];
   const sounds: Record<number, Float32Array[]> = {
     [KICK]: [bands.sub, bands.body, bands.crack],
     [SNARE]: [bands.body, bands.crack, bands.air],
     [HAT]: [bands.crack, bands.air],
+    [LOW_TOM]: tom,
+    [MID_TOM]: tom,
+    [HIGH_TOM]: tom,
   };
   for (const hit of hits) hit.time = +refine(sounds[hit.pitch], hit.time, rate).toFixed(4);
   return hits.sort((a, b) => a.time - b.time || a.pitch - b.pitch);
