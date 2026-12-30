@@ -55,7 +55,7 @@ test("workflow keeps the official XL Turbo graph and fills in the song", () => {
   const text = workflow["5"].inputs;
   assert.equal(workflow["5"].class_type, "TextEncodeAceStepAudio1.5");
   assert.equal(text.tags, "warm acoustic pop, piano, upright bass, breathy female vocal");
-  assert.match(text.lyrics, /^\[intro\]\n\n\[verse\]\nWe fold the night\n\n\[chorus - high energy\]\nSail away\n\n\[outro - fade out\]$/);
+  assert.match(text.lyrics, /^\[intro - atmospheric\]\n\n\[verse\]\nWe fold the night\n\n\[chorus - high energy\]\nSail away\n\n\[outro - fade out\]$/);
   assert.equal(text.bpm, 92);
   assert.equal(text.duration, 150);
   assert.equal(text.timesignature, "4");

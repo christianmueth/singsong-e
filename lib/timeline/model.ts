@@ -5,6 +5,7 @@
  * A MIDI clip has notes instead of recorded audio; its sound is synthesized from them.
  */
 import type { CustomInstrument } from "./custom-instruments";
+import type { SongForm } from "./arrange";
 
 /** An instrument from instruments.ts, such as "piano", "fingerbass" or "drums808". */
 export type InstrumentId = string;
@@ -68,6 +69,8 @@ export type SketchInfo = {
   /** Clips that belong to the sketch, or to the full song made from it. */
   clipIds: string[];
   full?: "instrumental" | "vocals";
+  /** The full song's section lengths, as the arrangement chose them for the genre. */
+  form?: SongForm;
   /**
    * Set once the song is produced: the finished audio replaces the written parts, whose tracks are
    * removed (Undo brings them back). `instruments` keeps what the parts played, for producing again.

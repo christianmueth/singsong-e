@@ -239,7 +239,7 @@ export default function SongPanel({ onStart, sketch, onFullSong, onProduce, onPl
           <fieldset className={`mt-3 border-t border-white/10 pt-3 ${sketch.produced ? "hidden" : ""}`} disabled={busy}>
             <legend className="sr-only">Make it a full song</legend>
             <p className="text-sm text-white">
-              {sketch.full ? "Full song: intro, verses, choruses, a bridge and an outro, with strings that come in as it builds." : "Make it a full song: intro, verses, choruses, a bridge and an outro that resolves to a final chord (58 bars), with strings that come in as it builds."}
+              {sketch.full ? "Full song: intro, verses, choruses, a bridge and an outro, with strings that come in as it builds." : "Make it a full song: intro, verses, choruses, a bridge and an outro that resolves to a final chord, with section lengths that suit the style, with strings that come in as it builds."}
             </p>
             <div className={`mt-1.5 flex-wrap gap-x-4 gap-y-1 text-sm ${length === "full" ? "hidden" : "flex"}`}>
               <label className="flex items-center gap-1.5">

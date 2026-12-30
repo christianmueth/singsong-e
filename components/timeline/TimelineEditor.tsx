@@ -15,7 +15,7 @@ import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
 import { transcribeClip } from "@/lib/timeline/transcribe";
 import { MAX_TRANSCRIBE_SECONDS, modeFor, toClipNotes } from "@/lib/timeline/transcribe-shared";
 import { detectDrumHits, drumBands, drumNotes, isDrumSource } from "@/lib/timeline/drum-detect";
-import { buildSongClips, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
+import { buildSongClips, cleanForm, describeBrief, lyricsText, songBars, type PartNotes, type SongTrack } from "@/lib/timeline/arrange";
 import { ROLE_MIX } from "@/lib/timeline/production";
 import PianoRoll from "@/components/timeline/PianoRoll";
 import { AUTO, SKETCH_BARS, type Arrangement, type ContextPart, type SongPlan } from "@/lib/timeline/generate";
@@ -1137,7 +1137,8 @@ export default function TimelineEditor() {
       if (!sketch) throw new Error("Write a sketch first.");
       const bar = barLength(before);
       const start = (sketch.startBar - 1) * bar;
-      const totalBars = songBars(vocals);
+      // The default form's length for the first check; the arrangement's own form is checked after it.
+      let totalBars = songBars(vocals);
       // The verse is the sketch as it is now, with any edits; if its clips are gone, as first written.
       const verse: PartNotes = {};
       for (const part of sketch.parts) {
@@ -1164,6 +1165,12 @@ export default function TimelineEditor() {
       const sketchId = `sg-${newId("s").replace(/[^\w-]/g, "")}`.slice(0, 60);
       onStep("Planning the chorus and bridge");
       const { arrangement } = await askAI<{ arrangement: Arrangement }>({ mode: "arrange", plan: sketch.plan, vocals, beatsPerBar: before.beatsPerBar, sketchId });
+      // The section lengths the genre calls for: check the room again for the song's real length.
+      const form = cleanForm(arrangement.form);
+      totalBars = songBars(vocals, form);
+      const formEnd = start + totalBars * bar;
+      const crowded = sketch.parts.filter((part) => base.clips.some((clip) => clip.trackId === part.trackId && clip.start < formEnd && clipEnd(clip) > start));
+      if (crowded.length) throw new Error(`Other clips are in the way on the ${crowded.map((part) => ROLE_NAMES[part.role]).join(", ")} track${crowded.length > 1 ? "s" : ""}. This song runs ${totalBars} bars from bar ${sketch.startBar}.`);
       const sections = { chorus: { chords: arrangement.chorusChords, idea: arrangement.chorusIdea, notes: {} as PartNotes }, bridge: { chords: arrangement.bridgeChords, idea: arrangement.bridgeIdea, notes: {} as PartNotes } };
       const skipped: string[] = [];
       for (const name of ["chorus", "bridge"] as const) {
@@ -1217,7 +1224,7 @@ export default function TimelineEditor() {
           onStep(`Writing the vocal melody: ${name}`);
           const source = sources[name];
           const notes = await writePart({
-            prompt: `A singable lead vocal melody for the ${name}, for these lyrics (one line per two bars): ${source.lines.join(" / ") || "(wordless)"}. About one note per syllable, natural word stress on strong beats, a breath between lines, within a comfortable singing range.${name === "chorus" ? " The chorus melody should be the catchiest, a little higher than the verse." : ""}`,
+            prompt: `A singable lead vocal melody for the ${name}, for these lyrics (one line per two bars): ${source.lines.slice(0, 4).join(" / ") || "(wordless)"}. About one note per syllable, natural word stress on strong beats, a breath between lines, within a comfortable singing range.${name === "chorus" ? " The chorus melody should be the catchiest, a little higher than the verse." : ""}`,
             instrument: "choir",
             tempo: before.tempo,
             beatsPerBar: before.beatsPerBar,
@@ -1239,12 +1246,12 @@ export default function TimelineEditor() {
       if (vocalTrack) tracks.push({ role: "vocal", trackId: vocalTrack.id, instrument: "choir" });
       if (padTrack) tracks.push({ role: "pad", trackId: padTrack.id, instrument: "rstrings" });
       const chords = { verse: sketch.plan.chords, chorus: sections.chorus.chords, bridge: sections.bridge.chords };
-      const clips = buildSongClips({ tracks, verse, verse2, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, key: sketch.plan.key, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
+      const clips = buildSongClips({ tracks, verse, verse2, chorus: sections.chorus.notes, bridge: sections.bridge.notes, vocal, chords, vocals, key: sketch.plan.key, form, beatsPerBar: before.beatsPerBar, start, barSeconds: bar });
       let next = clips.reduce((value, clip) => addClip(value, clip), latest);
       if (vocalTrack && /^Track \d+$/.test(vocalTrack.name)) next = updateTrack(next, vocalTrack.id, { name: "Vocal melody", ...ROLE_MIX.vocal });
       if (padTrack && /^Track \d+$/.test(padTrack.name) && clips.some((clip) => clip.trackId === padTrack.id)) next = updateTrack(next, padTrack.id, { name: "Strings", ...ROLE_MIX.pad });
-      const lyrics = vocals ? lyricsText(sketch.plan.title, arrangement.lyrics) : next.lyrics;
-      const final: Project = { ...next, lyrics, sketch: { ...sketch, clipIds: clips.map((clip) => clip.id), full: vocals ? "vocals" : "instrumental" } };
+      const lyrics = vocals ? lyricsText(sketch.plan.title, arrangement.lyrics, form) : next.lyrics;
+      const final: Project = { ...next, lyrics, sketch: { ...sketch, clipIds: clips.map((clip) => clip.id), full: vocals ? "vocals" : "instrumental", form } };
       setHistory((value) => commit(value, final));
       setSelectedId(null);
       setEditingId(null);
@@ -1293,7 +1300,7 @@ export default function TimelineEditor() {
       const begin = await fetch("/api/workspace/produce", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, description: sketch.plan.prompt ?? "", style: sketch.plan.style ?? "", instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals) * bar + PRODUCE_TAIL) }),
+        body: JSON.stringify({ mode: "start", title: sketch.plan.title, feel: sketch.plan.feel, description: sketch.plan.prompt ?? "", style: sketch.plan.style ?? "", instruments, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: sketch.plan.key, vocals, lyrics: before.lyrics ?? "", duration: Math.round(songBars(vocals, sketch.form) * bar + PRODUCE_TAIL), form: sketch.form }),
       });
       const job = (await begin.json().catch(() => null)) as { ok?: boolean; error?: string; job?: string; service?: string } | null;
       if (!job?.ok || !job.job) throw new Error(job?.error ?? "The music model couldn't be reached. Try again in a moment.");
@@ -1353,7 +1360,7 @@ export default function TimelineEditor() {
       const track = (previous && next.tracks.find((item) => item.id === previous.trackId && isEmpty(next, item.id))) ?? next.tracks.find((item) => isEmpty(next, item.id));
       if (!track) throw new Error(`There's no empty track for the produced song (the project has the most tracks it can, ${MAX_TRACKS}). Clear one and try again.`);
       const clipId = newId("clip");
-      next = addClip(next, { id: clipId, trackId: track.id, bufferId, name: `Produced: ${sketch.plan.title}`, start, offset: 0, duration: buffer.duration, fadeIn: 0, fadeOut: Math.min(PRODUCE_TAIL, buffer.duration / 10) });
+      next = addClip(next, { id: clipId, trackId: track.id, bufferId, name: `Produced: ${sketch.plan.title}`, start, offset: 0, duration: buffer.duration, fadeIn: Math.min(1.5, buffer.duration / 20), fadeOut: Math.min(PRODUCE_TAIL, buffer.duration / 10) });
       next = updateTrack(next, track.id, { name: "Produced (AI)", effect: undefined, volume: 1, pan: 0, mute: false });
       if (current) next = { ...next, sketch: { ...current, clipIds: [], produced: { clipId, instruments } } };
       const final = next;

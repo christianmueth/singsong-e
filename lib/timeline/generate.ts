@@ -6,6 +6,7 @@
 import { DRUM_NAMES, getInstrument, INSTRUMENT_DEFS, isDrumKit, isInstrument } from "./instruments";
 import type { InstrumentId, Note } from "./model";
 import { humanize } from "./humanize";
+import { cleanForm, FORM_CHOICES, type SongForm } from "./arrange";
 import { fillChordVoicings, fitToKey, parseKey, ROLE_ORDER, type Role } from "./theory";
 
 export const MAX_BARS = 16;
@@ -414,15 +415,20 @@ export type Arrangement = {
   bridgeIdea: string;
   /** How the second verse develops the first (it is written again, not copied). */
   verse2Idea: string;
-  /** Four lines per section; empty when the song is instrumental. */
+  /** Section lengths in bars, chosen for the genre. */
+  form: SongForm;
+  /** One line per two bars of each section; empty when the song is instrumental. */
   lyrics: { verse1: string[]; verse2: string[]; chorus: string[]; bridge: string[] };
 };
+
+/** The form's choices and what genres use them, for the arrangement prompt. */
+const FORM_GUIDE = `Also return \`form\`: how many bars each section runs, chosen the way records in this genre are really built, not a default. Choices: intro ${FORM_CHOICES.intro.join("/")}, verse ${FORM_CHOICES.verse.join("/")}, chorus ${FORM_CHOICES.chorus.join("/")}, bridge ${FORM_CHOICES.bridge.join("/")}, lastChorus ${FORM_CHOICES.lastChorus.join("/")} (16 is a double last chorus), outro ${FORM_CHOICES.outro.join("/")}. For example: dance and house use long intros (16) and 16-bar choruses (drops); hip-hop uses 16-bar verses and 8-bar hooks; punk and pop-punk a 2-bar intro, 8-bar sections and a short 4-bar bridge; ballads and folk a gentle 4- or 8-bar intro and 16-bar verses; pop often a double last chorus and an 8-bar bridge; ambient and cinematic music long intros and outros.`;
 
 const cleanChords = (value: unknown, bars: number) => {
   const list = Array.isArray(value) ? value.map((chord) => cleanText(chord, 12)).filter(Boolean) : [];
   return list.length ? Array.from({ length: bars }, (_, index) => list[index % list.length]) : [];
 };
-const cleanLines = (value: unknown) => (Array.isArray(value) ? value.map((line) => cleanText(line, 80)).filter(Boolean).slice(0, 6) : []);
+const cleanLines = (value: unknown, most = 8) => (Array.isArray(value) ? value.map((line) => cleanText(line, 80)).filter(Boolean).slice(0, most) : []);
 
 export function parseArrangeRequest(body: unknown): { ok: true; request: ArrangeRequest } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Send the song details as JSON." };
@@ -448,6 +454,12 @@ export function arrangeSchema(vocals: boolean) {
     chorusIdea: { type: "string" },
     bridgeIdea: { type: "string" },
     verse2Idea: { type: "string" },
+    form: {
+      type: "object",
+      additionalProperties: false,
+      required: Object.keys(FORM_CHOICES),
+      properties: Object.fromEntries(Object.entries(FORM_CHOICES).map(([key, choices]) => [key, { type: "integer", enum: [...choices] }])),
+    },
   };
   const lyrics = { type: "object", additionalProperties: false, required: ["verse1", "verse2", "chorus", "bridge"], properties: { verse1: lines, verse2: lines, chorus: lines, bridge: lines } };
   return {
@@ -461,11 +473,12 @@ export function arrangeSchema(vocals: boolean) {
 export function buildArrangeMessages(request: ArrangeRequest) {
   const { plan } = request;
   const system = [
-    "You are a songwriter turning an 8-bar verse sketch into a full song: intro, verse, chorus, verse, chorus, bridge, chorus, outro.",
+    "You are a songwriter turning an 8-bar verse sketch into a full song: intro, verse, chorus, verse, chorus, bridge, chorus, outro. Parts are written 8 bars at a time; a 16-bar section plays its 8 bars twice (a 16-bar verse plays the verse, then its developed second version).",
     `Return JSON with \`chorusChords\` and \`bridgeChords\`, exactly ${SKETCH_BARS} chord names each, one per bar, in the song's key and the genre's harmonic language. The chorus should lift (for example start on the IV, the relative major or a borrowed chord, with a faster harmonic rhythm or a strong cadence) and the bridge should contrast (a new tonal area, a pedal note, a modal shift or a dominant build that sets up the last chorus). Connect the sections the way real songs do: the chorus's last bar is a chord that pulls onward (the V, a IV-to-V turnaround or the genre's own, such as bVII in rock or a ii-V in soul and jazz), and the bridge's last bar is the V or another dominant so the last chorus lands with a sense of arrival. Use the genre's characteristic moves where they fit (secondary dominants, a borrowed iv or bVI, suspensions that resolve, a descending bass line under the chords) rather than plain triads throughout, and don't repeat the verse progression in the chorus.`,
     "Also return `chorusIdea`, `bridgeIdea` and `verse2Idea`: one or two sentences each telling the players how their parts change, the way a producer arranges a record in this genre. Chorus: bigger (fuller drums such as an open hat or ride and crashes, a more driving bass, wider voicings, the hook melody higher). Bridge: a real contrast (a breakdown, half-time feel, a stripped-back groove or a solo, building back up at the end). Verse 2: the same chords as verse 1 but developed, never copied (busier hats or a new kick pattern, a bass line with more movement, a melody that varies the verse 1 motif).",
+    FORM_GUIDE,
     request.vocals
-      ? "Also write original lyrics in `lyrics`: `verse1`, `verse2`, `chorus` and `bridge`, four short singable lines each (one line per two bars). Fit the song's mood and title, use plain words, avoid cliches, and never quote existing songs."
+      ? "Also write original lyrics in `lyrics`: `verse1`, `verse2`, `chorus` and `bridge`, short singable lines, one line per two bars of the section as your form sets it (an 8-bar section has four lines, a 16-bar one eight, a 4-bar bridge two). Fit the song's mood and title, use plain words, avoid cliches, and never quote existing songs."
       : "The song is instrumental: no vocals or lyrics.",
     "If the title or feel mentions an existing song or artist, the song is only in that style: write original chords and words, never theirs.",
   ].join("\n");
@@ -481,14 +494,16 @@ export function parseArrangement(text: string, request: ArrangeRequest): Arrange
   if (!data) return null;
   const verse = request.plan.chords.length ? request.plan.chords : ["C"];
   const lyrics = data.lyrics && typeof data.lyrics === "object" ? (data.lyrics as Record<string, unknown>) : {};
+  const form = cleanForm(data.form);
   return {
+    form,
     chorusChords: cleanChords(data.chorusChords, SKETCH_BARS).length ? cleanChords(data.chorusChords, SKETCH_BARS) : cleanChords(verse, SKETCH_BARS),
     bridgeChords: cleanChords(data.bridgeChords, SKETCH_BARS).length ? cleanChords(data.bridgeChords, SKETCH_BARS) : cleanChords(verse, SKETCH_BARS),
     chorusIdea: cleanText(data.chorusIdea, 300) || "Bigger and fuller than the verse.",
     bridgeIdea: cleanText(data.bridgeIdea, 300) || "A calmer contrast before the last chorus.",
     verse2Idea: cleanText(data.verse2Idea, 300) || "The same chords as the first verse, developed: busier drums, more bass movement, the melody varied.",
     lyrics: request.vocals
-      ? { verse1: cleanLines(lyrics.verse1), verse2: cleanLines(lyrics.verse2), chorus: cleanLines(lyrics.chorus), bridge: cleanLines(lyrics.bridge) }
+      ? { verse1: cleanLines(lyrics.verse1, form.verse / 2), verse2: cleanLines(lyrics.verse2, form.verse / 2), chorus: cleanLines(lyrics.chorus, form.chorus / 2), bridge: cleanLines(lyrics.bridge, form.bridge / 2) }
       : { verse1: [], verse2: [], chorus: [], bridge: [] },
   };
 }

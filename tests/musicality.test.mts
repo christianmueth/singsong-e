@@ -71,7 +71,7 @@ test("verse 2 plays its own parts, the bridge opens with a breakdown, the last c
 test("sung sections carry energy marks: verse 2 builds, the last chorus explodes, the bridge drops", () => {
   const lyrics = "T\n[Verse 1]\na\n[Chorus]\nb\n[Verse 2]\nc\n[Chorus]\nd\n[Bridge]\ne\n[Chorus]\nf";
   const out = produce.aceLyrics(lyrics, true);
-  assert.equal(out, "[intro]\n\n[verse]\na\n\n[chorus - high energy]\nb\n\n[verse - building energy]\nc\n\n[chorus - high energy]\nd\n\n[bridge - low energy]\ne\n\n[chorus - explosive]\nf\n\n[outro - fade out]");
+  assert.equal(out, "[intro - atmospheric]\n\n[verse]\na\n\n[chorus - high energy]\nb\n\n[verse - building energy]\nc\n\n[chorus - high energy]\nd\n\n[bridge - low energy]\ne\n\n[chorus - explosive]\nf\n\n[outro - fade out]");
 });
 
 test("the song ends on a cadence: V7 to the home chord, held, with a final crash", () => {
@@ -112,6 +112,78 @@ test("the song ends on a cadence: V7 to the home chord, held, with a final crash
   assert.ok(penultimate("d").some((note) => note.pitch === 47 || note.pitch === 43));
   assert.ok(outro("c").fadeOut > 0 && outro("c").fadeOut <= 2, "the last bar rings out");
   assert.equal(arrange.songBars(false), 58);
+});
+
+test("the intro eases in: soft chords and pad that grow, drums from halfway on cymbals, a fade-in", () => {
+  const drums = [...notes(36, 32), ...notes(38, 16, 2), ...notes(42, 64, 0.5)];
+  const clips = arrange.buildSongClips({
+    tracks: [{ role: "drums", trackId: "d", instrument: "drums" }, { role: "chords", trackId: "c", instrument: "piano" }, { role: "pad", trackId: "p", instrument: "rstrings" }],
+    verse: { drums, chords: notes(64, 32) },
+    chorus: { drums, chords: notes(67, 32) },
+    bridge: { drums, chords: notes(65, 32) },
+    chords: { verse: ["Am", "F", "C", "G"], chorus: ["F"], bridge: ["Dm"] },
+    vocals: false,
+    form: { ...arrange.DEFAULT_FORM, intro: 8 },
+    beatsPerBar: 4,
+    start: 0,
+    barSeconds: 2,
+  });
+  const intro = (track: string) => clips.find((item) => item.name === "Intro" && item.trackId === track)!;
+  assert.equal(intro("c").duration, 16, "an 8-bar intro");
+  assert.ok(intro("c").fadeIn > 0, "it fades in");
+  const chords = intro("c").midi!.notes;
+  assert.ok(chords[0].velocity < chords[chords.length - 1].velocity, "a crescendo");
+  const kit = intro("d").midi!.notes;
+  assert.ok(kit.every((note) => note.start >= 16), "drums wait for the second half");
+  assert.ok(!kit.some((note) => note.pitch === 36 && note.start < 28), "no kick until the fill");
+  assert.ok(intro("p").midi!.notes.length > 0, "the pad sets the mood");
+});
+
+test("section lengths follow the genre's form: 16-bar verses and drops, a 2-bar intro, a short bridge", () => {
+  assert.deepEqual(arrange.cleanForm({ intro: 2, verse: 16, chorus: 16, bridge: 4, lastChorus: 16, outro: 8 }), { intro: 2, verse: 16, chorus: 16, bridge: 4, lastChorus: 16, outro: 8 });
+  assert.deepEqual(arrange.cleanForm({ intro: 3, verse: 12, chorus: "x" }), arrange.DEFAULT_FORM, "only the listed lengths");
+  const form = { intro: 2, verse: 16, chorus: 16, bridge: 4, lastChorus: 16, outro: 4 };
+  assert.equal(arrange.songBars(false, form), 2 + 16 + 16 + 16 + 16 + 4 + 16 + 4);
+  const drums = [...notes(36, 32), ...notes(38, 16, 2), ...notes(42, 64, 0.5)];
+  const clips = arrange.buildSongClips({
+    tracks: [{ role: "drums", trackId: "d", instrument: "drums" }, { role: "melody", trackId: "m", instrument: "lead" }],
+    verse: { drums, melody: notes(72, 8, 4) },
+    verse2: { melody: notes(76, 8, 4) },
+    chorus: { drums, melody: notes(79, 8, 4) },
+    bridge: { drums, melody: notes(74, 8, 4) },
+    vocals: false,
+    key: "C major",
+    form,
+    beatsPerBar: 4,
+    start: 0,
+    barSeconds: 2,
+  });
+  const clip = (name: string, track: string) => clips.find((item) => item.name === name && item.trackId === track)!;
+  const verse1 = clip("Verse 1", "m");
+  assert.equal(verse1.duration, 32);
+  assert.deepEqual([...new Set(verse1.midi!.notes.map((note) => note.pitch))], [72, 76], "a 16-bar verse plays the verse, then its development");
+  assert.ok(clip("Chorus 1", "d").midi!.notes.filter((note) => note.pitch === 49).length >= 2, "a crash at the top of each 8 bars");
+  assert.equal(clip("Bridge", "m").duration, 8);
+  assert.equal(clip("Outro", "m").start, (2 + 16 + 16 + 16 + 16 + 4 + 16) * 2);
+  const lyrics = arrange.lyricsText("T", { verse1: ["a"], verse2: ["b"], chorus: ["c1", "c2"], bridge: ["d"] }, { ...form, chorus: 8 });
+  assert.match(lyrics, /\[Chorus\]\nc1\nc2\nc1\nc2$/, "a double last chorus sings it twice");
+});
+
+test("the arrangement chooses the form, with lyrics to fit it", () => {
+  const request = { plan: { title: "T", key: "A major", chords: ["A"], feel: "f", tempo: 124 }, vocals: true, beatsPerBar: 4 };
+  const [system] = generate.buildArrangeMessages(request);
+  assert.match(system.content, /`form`/);
+  assert.match(system.content, /dance and house use long intros/);
+  const schema = generate.arrangeSchema(true) as { required: string[]; properties: Record<string, { properties?: Record<string, { enum?: number[] }> }> };
+  assert.ok(schema.required.includes("form"));
+  assert.deepEqual(schema.properties.form.properties!.bridge.enum, [4, 8, 16]);
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`);
+  const parsed = generate.parseArrangement(JSON.stringify({ form: { intro: 16, verse: 16, chorus: 8, bridge: 4, lastChorus: 16, outro: 8 }, lyrics: { verse1: lines(8), verse2: lines(8), chorus: lines(4), bridge: lines(4) } }), request)!;
+  assert.equal(parsed.form.intro, 16);
+  assert.equal(parsed.lyrics.verse1.length, 8, "eight lines for a 16-bar verse");
+  assert.equal(parsed.lyrics.bridge.length, 2, "two for a 4-bar bridge");
+  assert.deepEqual(generate.parseArrangement("{}", request)!.form, arrange.DEFAULT_FORM);
+  assert.deepEqual(produce.cleanStructure(["Verse", "Chorus", "Verse", "Chorus", "Outro"])![0], "[Intro - atmospheric]", "an intro is always added");
 });
 
 test("an unreadable key keeps the old ending: the hook's last chord held", () => {
