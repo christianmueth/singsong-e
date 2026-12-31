@@ -11,6 +11,9 @@ import { computePeaks, encodeWav, TimelineEngine, type EngineInfo } from "@/lib/
 import GeneratePanel, { type Change, type GenerateForm, type Harmony, type PartVersion } from "@/components/timeline/GeneratePanel";
 import SongPanel, { type SketchStep } from "@/components/timeline/SongPanel";
 import LyricsPanel from "@/components/timeline/LyricsPanel";
+import RemixPanel, { type RemixChoice } from "@/components/timeline/RemixPanel";
+import { cancelRemix, remixClip } from "@/lib/timeline/remix-client";
+import { REMIX_MAX_SECONDS } from "@/lib/timeline/remix-shared";
 import { alignedStart, detectTempo } from "@/lib/timeline/tempo";
 import { transcribeClip } from "@/lib/timeline/transcribe";
 import { MAX_TRANSCRIBE_SECONDS, modeFor, toClipNotes } from "@/lib/timeline/transcribe-shared";
@@ -1390,16 +1393,63 @@ export default function TimelineEditor() {
     toast.success("Kept only the produced audio.", { action: { label: "Undo", onClick: () => setHistory((current) => (current.present === final ? undo(current) : current)) } });
   }, []);
   const [produceAvailable, setProduceAvailable] = useState(false);
+  const [remixAvailable, setRemixAvailable] = useState(false);
   useEffect(() => {
     let live = true;
     fetch("/api/workspace/produce")
       .then((response) => response.json())
-      .then((data: { available?: boolean }) => live && setProduceAvailable(data.available === true))
+      .then((data: { available?: boolean; remix?: boolean }) => {
+        if (!live) return;
+        setProduceAvailable(data.available === true);
+        setRemixAvailable(data.remix === true);
+      })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, []);
+
+  /* ---------- Remix ---------- */
+
+  const [remixId, setRemixId] = useState<string | null>(null);
+  const remixClipObj = remixId ? (project.clips.find((clip) => clip.id === remixId && !clip.midi) ?? null) : null;
+  /**
+   * Remix: the clip is remade by the music model in the chosen style. The result goes on a free track
+   * where the clip plays, and the clip's own track is muted so the remix is heard; one Undo reverts it.
+   */
+  const remixSelected = useCallback(
+    async (choice: RemixChoice, onStep: (text: string) => void) => {
+      const before = projectRef.current;
+      const clip = before.clips.find((item) => item.id === remixId);
+      if (!clip || clip.midi) throw new Error("Select an audio clip to remix.");
+      const buffer = engine.buffers.get(clip.bufferId);
+      if (!buffer) throw new Error("This clip's audio isn't loaded.");
+      const lyrics = before.lyrics ?? "";
+      const remix = await remixClip(
+        buffer,
+        clip,
+        { ...choice, lyrics: choice.vocals ? lyrics : "", title: before.sketch?.plan.title || clip.name, tempo: before.tempo, beatsPerBar: before.beatsPerBar, key: before.sketch?.plan.key ?? "" },
+        async (data) => {
+          await wake();
+          return engine.decode(data);
+        },
+        onStep,
+      );
+      const bufferId = registerBuffer(remix);
+      let next = withRoom(projectRef.current, (value) => Boolean(freeTrackAt(value, clip.start, remix.duration)));
+      const trackId = freeTrackAt(next, clip.start, remix.duration);
+      if (!trackId) throw new Error(`There's no free track for the remix (the project has the most tracks it can, ${MAX_TRACKS}). Clear one and try again.`);
+      next = addClip(next, { id: newId("clip"), trackId, bufferId, name: `Remix: ${clip.name}`, start: clip.start, offset: 0, duration: remix.duration, fadeIn: Math.min(0.5, remix.duration / 20), fadeOut: Math.min(2, remix.duration / 10) });
+      next = updateTrack(next, trackId, { name: "Remix (AI)", effect: undefined, volume: 1, pan: 0, mute: false });
+      if (trackId !== clip.trackId && next.clips.some((item) => item.id === clip.id)) next = updateTrack(next, clip.trackId, { mute: true });
+      const final = next;
+      setHistory((value) => commit(value, final));
+      projectRef.current = final;
+      engine.seek(final, clip.start);
+      return { seconds: remix.duration };
+    },
+    [engine, registerBuffer, remixId, wake],
+  );
   const getPosition = useCallback(() => engine.position(), [engine]);
   const audition = useCallback((instrument: InstrumentId, pitch: number, velocity: number) => void engine.previewNote(instrument, pitch, velocity), [engine]);
 
@@ -1773,6 +1823,17 @@ export default function TimelineEditor() {
         >
           Convert to notes
         </button>
+        {remixAvailable ? (
+          <button
+            type="button"
+            onClick={() => selected && setRemixId(selected.id)}
+            disabled={!selected || Boolean(selected.midi) || recording}
+            title={selected?.midi ? "Remix works on recorded audio, not MIDI clips" : "Remake the selected audio in a new style with the AI music model"}
+            className="rounded-full border border-teal-300/40 bg-teal-300/10 px-3 py-1.5 text-sm text-teal-100 hover:bg-teal-300/20 disabled:opacity-40"
+          >
+            Remix
+          </button>
+        ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => { setGenerateForm(null); setSongOpen(true); }} disabled={recording} className="rounded-full border border-teal-300/50 bg-teal-300/15 px-3 py-1.5 text-sm font-medium text-teal-50 hover:bg-teal-300/25 disabled:opacity-40">Start a song</button>
           {project.lyrics ? <button type="button" onClick={() => setLyricsOpen((open) => !open)} aria-pressed={lyricsOpen} className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-white hover:bg-white/10">Lyrics</button> : null}
@@ -2003,6 +2064,19 @@ export default function TimelineEditor() {
 
       {songOpen ? (
         <SongPanel sketch={project.sketch} onStart={startSong} onFullSong={makeFullSong} onProduce={produceAvailable ? produceSong : undefined} onPlay={() => void playFromBar(projectRef.current.sketch?.startBar ?? 1)} onClose={() => setSongOpen(false)} />
+      ) : null}
+
+      {remixClipObj ? (
+        <RemixPanel
+          key={remixClipObj.id}
+          clipName={remixClipObj.name}
+          clipSeconds={remixClipObj.duration}
+          maxSeconds={REMIX_MAX_SECONDS}
+          hasLyrics={Boolean(project.lyrics?.trim())}
+          onRemix={remixSelected}
+          onCancel={cancelRemix}
+          onClose={() => setRemixId(null)}
+        />
       ) : null}
 
       {lyricsOpen ? <LyricsPanel lyrics={project.lyrics ?? ""} onChange={(text) => apply((current) => ({ ...current, lyrics: text }))} onClose={() => setLyricsOpen(false)} /> : null}

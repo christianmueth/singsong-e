@@ -7,6 +7,7 @@ v0.4.7, MIT) with Demucs added, so "Produce it" and "Split into stems" share one
 - The song side is the released image, pinned by digest. Its start script, ComfyUI and model downloads are unchanged.
 - `handler.py` wraps the original handler (kept as `song_handler.py`):
   - jobs with `"task": "stems"` go to the stems worker (`../stems-worker/handler.py`)
+  - jobs with `"task": "remix"` bring a `source_url` (the app's Blob storage only) and a workflow: the clip is downloaded into ComfyUI's input folder, the workflow's `LoadAudio` node is pointed at it, the song handler runs it, and the clip is deleted afterwards
   - everything else goes to the song handler, exactly as before
 - Splits don't wait for ComfyUI. If the GPU is short of memory, the wrapper asks ComfyUI to unload its models first, and it retries once if a split runs out of memory.
 - The Demucs weights are inside the image, and a split never downloads anything.
@@ -26,7 +27,7 @@ GitHub Actions publishes `ghcr.io/<owner>/singsong-studio-worker:latest`
    - active workers 0
 
    If the endpoint came from the RunPod Hub and its image can't be changed, create a new endpoint from this image with those settings, and put its ID in `RUNPOD_ENDPOINT_ID`.
-3. In Vercel, add `RUNPOD_STEMS_SHARED=1`. `BLOB_READ_WRITE_TOKEN` must be set. Then redeploy.
+3. In Vercel, add `RUNPOD_STEMS_SHARED=1`. `BLOB_READ_WRITE_TOKEN` must be set. Then redeploy. This also turns on Remix in the studio.
 
 ## Trade-offs
 

@@ -381,6 +381,34 @@ export function comfyTags(caption: string, vocals: boolean): string {
  * runs it (.runpod/tests.json at v0.4.7), with the song's values filled in: style tags, lyrics,
  * tempo, length, meter and key. Turbo samples in 8 steps with cfg 1; those settings are unchanged.
  */
+/** The LoadAudio node's file name in a remix workflow; the studio worker swaps in the downloaded clip. */
+export const SOURCE_PLACEHOLDER = "__SINGSONG_SOURCE__";
+
+/**
+ * A remix built on the same graph, with the person's clip loaded and encoded:
+ * - "remix": sampling starts from the clip (denoise below 1 keeps its melody and structure), and the
+ *   planner's audio codes are off so they don't impose a new layout;
+ * - "sound": a new song, with the clip as the reference for its sound (ComfyUI's ReferenceTimbreAudio).
+ */
+export type RemixOption = { kind: "remix" | "sound"; denoise: number };
+
+export function buildRemixWorkflow(request: ProduceRequest, caption: string, seed: number, remix: RemixOption) {
+  const base = buildAceStepXlWorkflow(request, caption, seed) as Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+  const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = { ...base };
+  graph["11"] = { class_type: "LoadAudio", inputs: { audio: SOURCE_PLACEHOLDER } };
+  graph["12"] = { class_type: "VAEEncodeAudio", inputs: { audio: ["11", 0], vae: ["2", 0] } };
+  if (remix.kind === "remix") {
+    // The structure comes from the clip; section tags would fight it.
+    graph["5"] = { ...base["5"], inputs: { ...base["5"].inputs, generate_audio_codes: false, lyrics: request.vocals ? base["5"].inputs.lyrics : "[Instrumental]" } };
+    graph["8"] = { ...base["8"], inputs: { ...base["8"].inputs, latent_image: ["12", 0], denoise: Math.min(0.95, Math.max(0.2, remix.denoise)) } };
+    delete graph["7"];
+  } else {
+    graph["13"] = { class_type: "ReferenceTimbreAudio", inputs: { conditioning: ["5", 0], latent: ["12", 0] } };
+    graph["8"] = { ...base["8"], inputs: { ...base["8"].inputs, positive: ["13", 0] } };
+  }
+  return graph;
+}
+
 export function buildAceStepXlWorkflow(request: ProduceRequest, caption: string, seed: number) {
   const seconds = request.duration;
   const safeSeed = Number.isSafeInteger(seed) && seed >= 0 ? seed : 0;

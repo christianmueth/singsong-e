@@ -25,6 +25,8 @@ RUN HF_HUB_CACHE=/models/hf/hub TORCH_HOME=/models/torch \
 
 COPY stems-worker/handler.py stems-worker/test_handler.py /opt/singsong/
 COPY studio-worker/test_studio.py studio-worker/smoke_demucs.py /opt/singsong/
+# Remix puts the clip in ComfyUI's input folder: the build stops if ComfyUI isn't where the handler expects.
+RUN test -d /opt/ComfyUI && mkdir -p /opt/ComfyUI/input
 RUN mv /opt/runpod/handler.py /opt/runpod/song_handler.py
 COPY studio-worker/handler.py /opt/runpod/handler.py
 

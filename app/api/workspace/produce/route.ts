@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { put } from "@vercel/blob";
+import { del, put } from "@vercel/blob";
+import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client";
+import { CLOSENESS_DENOISE, parseRemixSettings, REMIX_MAX_SECONDS, REMIX_MAX_UPLOAD_BYTES, REMIX_TOKEN_MS, remixConfig, remixFailure, remixJobBody, remixPath, remixRequest, remixUrl } from "@/lib/timeline/remix";
+import { isBlobAt } from "@/lib/timeline/stems-cloud";
 import { ask } from "@/lib/timeline/ask-model";
 import {
   aceFields,
   buildAceStepXlWorkflow,
+  buildRemixWorkflow,
   captionMessages,
   captionSchema,
   fallbackCaption,
@@ -21,7 +25,7 @@ import {
   type ProduceService,
   type ProduceState,
 } from "@/lib/timeline/produce";
-import { cancelRunpodJob, getRunpodJob, getRunpodWorkers, runpodConfig, RunpodError, submitRunpodJob, type RunpodConfig } from "@/lib/timeline/runpod-produce";
+import { cancelRunpodJob, getRunpodJob, getRunpodWorkers, runpodConfig, RunpodError, submitRunpodBody, submitRunpodJob, type RunpodConfig } from "@/lib/timeline/runpod-produce";
 import { PRODUCE_FAMILY, produceLimits, produceStore } from "@/lib/timeline/produce-store";
 import { isPremiumUser } from "@/lib/premium";
 
@@ -122,7 +126,7 @@ async function finishRunpod(output: unknown, id: string, recordId: string | unde
   if (!audio.ok) {
     console.warn(`[produce] RunPod job ${id} returned no usable audio: ${audio.detail}`);
     if (recordId) await quietly(store().update(recordId, { status: "failed", error: audio.detail.slice(0, 300) }));
-    return { error: audio.error };
+    return { error: remixFailure(audio.detail) ?? audio.error };
   }
   if (!hasBlob()) {
     // No file storage: the browser downloads it through this route while RunPod still holds it.
@@ -134,7 +138,8 @@ async function finishRunpod(output: unknown, id: string, recordId: string | unde
     const extension = audio.contentType === "audio/mpeg" ? "mp3" : (audio.filename.split(".").pop() ?? "audio");
     upload = put(`produced/${id}.${extension}`, Buffer.from(audio.bytes), { access: "public", contentType: audio.contentType, addRandomSuffix: true }).then((blob) => blob.url);
     uploads.set(id, upload);
-    upload.finally(() => setTimeout(() => uploads.delete(id), 60_000)).catch(() => undefined);
+    // The timer doesn't keep the process alive on its own.
+    upload.finally(() => setTimeout(() => uploads.delete(id), 60_000).unref?.()).catch(() => undefined);
   }
   try {
     const audioUrl = await upload;
@@ -162,13 +167,15 @@ async function runpodStatus(svc: Extract<Service, { kind: "runpod" }>, userId: s
   // Worker counts only matter while the job waits, to tell a cold start from a queue.
   const workers = job.status === "IN_QUEUE" ? await getRunpodWorkers(svc.config) : null;
   const status = runpodState(job.status, workers);
+  // A remix's uploaded clip isn't needed once the job has ended.
+  if ((status === "done" || status === "failed") && record) await dropRemixInput(record.id);
   if (status === "done") {
     const done = await finishRunpod(job.output, id, record?.id);
     return "error" in done ? state("failed", { error: done.error }) : state("done", { audioUrl: done.audioUrl });
   }
   if (status === "failed") {
-    const error = runpodFailure(job);
     const detail = typeof job.error === "string" ? job.error : JSON.stringify((job.output as { error?: unknown } | undefined)?.error ?? job.status ?? "");
+    const error = remixFailure(String(detail)) ?? runpodFailure(job);
     console.warn(`[produce] RunPod job ${id} ended ${job.status}: ${String(detail).slice(0, 500)}`);
     if (record) await quietly(store().update(record.id, { status: job.status === "CANCELLED" ? "cancelled" : "failed", error: String(detail).slice(0, 300) }));
     return state("failed", { error });
@@ -178,13 +185,117 @@ async function runpodStatus(svc: Extract<Service, { kind: "runpod" }>, userId: s
   return state(status, { waitedSeconds: typeof job.delayTime === "number" ? Math.round(job.delayTime / 1000) : null });
 }
 
+/**
+ * Reserves one produced song (a remix counts as one) under the person's plan's limits, or answers
+ * with the reason it can't.
+ */
+async function reserveSong(userId: string, provider: ProduceService): Promise<{ ok: true; id: string } | { ok: false; response: NextResponse }> {
+  const premium = await isPremiumUser(userId).catch(() => false);
+  const limits = produceLimits(process.env, premium);
+  const reservation = await store().reserve(userId, provider, limits, PRODUCE_FAMILY);
+  if (reservation.ok) return reservation;
+  const no = (error: string) => ({ ok: false as const, response: fail(error, 429) });
+  if (reservation.reason === "user") {
+    if (premium) return no(`That's ${limits.perUser} produced songs today, the most for one day. Try again tomorrow.`);
+    const more = produceLimits(process.env, true).perUser;
+    return no(`That's ${limits.perUser} produced songs today, the most for one day on the free plan. Try again tomorrow, or get Premium for up to ${more} a day.`);
+  }
+  if (reservation.reason === "month") return no(`That's ${limits.perMonth} produced songs in the last 30 days, the most Premium includes. More open up as the oldest ones pass 30 days.`);
+  if (reservation.reason === "everyone") return no("Lots of songs are being produced today. Try again tomorrow.");
+  if (reservation.reason === "active") return no("You already have a song being produced. Wait for it to finish (or close the studio for half an hour), then try again.");
+  return no("The music studio is busy with other songs right now. Try again in a few minutes.");
+}
+
+/** Deletes a remix's uploaded clip (a song that wasn't a remix has none: the delete does nothing). */
+const dropRemixInput = (ticket: string) => {
+  const config = remixConfig();
+  return config ? del(remixUrl(config.storeId, ticket), { token: config.blobToken }).catch(() => undefined) : Promise.resolve();
+};
+
+/**
+ * Remix (see lib/timeline/remix.ts):
+ * POST { mode: "remix-upload", bytes } → { ticket, pathname, token }: the browser uploads the clip as WAV
+ * POST { mode: "remix-start", ticket, url, remix: settings } → { job } (then "status" as for any song)
+ * POST { mode: "remix-cancel", ticket } → cancels and deletes the upload
+ */
+async function remixRoute(userId: string, body: Record<string, unknown>) {
+  const config = remixConfig();
+  if (!config) return fail("Remixing isn't set up on this server yet.", 503);
+  if (body.mode === "remix-upload") {
+    const bytes = body.bytes;
+    if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 44) return fail("Send the clip's size.", 400);
+    if (bytes > REMIX_MAX_UPLOAD_BYTES) return fail(`The clip can be up to ${REMIX_MAX_SECONDS / 60} minutes long. Cut it shorter.`, 413);
+    const reserved = await reserveSong(userId, "runpod");
+    if (!reserved.ok) return reserved.response;
+    try {
+      const token = await generateClientTokenFromReadWriteToken({
+        token: config.blobToken,
+        pathname: remixPath(reserved.id),
+        allowedContentTypes: ["audio/wav"],
+        maximumSizeInBytes: REMIX_MAX_UPLOAD_BYTES,
+        validUntil: Date.now() + REMIX_TOKEN_MS,
+        addRandomSuffix: false,
+      });
+      return NextResponse.json({ ok: true, ticket: reserved.id, pathname: remixPath(reserved.id), token });
+    } catch (error) {
+      await quietly(store().release(reserved.id));
+      console.warn("[produce] remix token failed", error instanceof Error ? error.message : error);
+      return fail("The upload couldn't be prepared. Try again.", 500);
+    }
+  }
+  const ticket = typeof body.ticket === "string" && /^[\w-]{4,64}$/.test(body.ticket) ? body.ticket : "";
+  const record = ticket ? await store().get(ticket).catch(() => null) : null;
+  if (!record || record.clerkUserId !== userId || record.provider !== "runpod") return fail("Unknown remix.", 404);
+  if (body.mode === "remix-cancel") {
+    if (record.providerJobId) await cancelRunpodJob(config.runpod, record.providerJobId).catch(() => false);
+    // Nothing was started yet: it doesn't count.
+    if (record.status === "starting") await quietly(store().release(record.id));
+    else await quietly(store().update(record.id, { status: "cancelled" }));
+    await dropRemixInput(record.id);
+    return NextResponse.json({ ok: true });
+  }
+  if (record.status !== "starting" || record.providerJobId) return fail("Unknown remix.", 404);
+  const giveUp = async (error: string, status: number) => {
+    await quietly(store().release(record.id));
+    await dropRemixInput(record.id);
+    return fail(error, status);
+  };
+  if (!isBlobAt(body.url, config.storeId, remixPath(record.id))) return giveUp("The uploaded clip wasn't found. Try again.", 400);
+  const parsed = parseRemixSettings(body.remix);
+  if (!parsed.ok) return giveUp(parsed.error, 400);
+  const settings = parsed.settings;
+  const base = remixRequest(settings);
+  const answer = await ask(captionMessages(base), captionSchema(base), 0.7, "plan", 20_000).catch(() => null);
+  const caption = (answer?.ok ? readCaption(answer.content) : "") || fallbackCaption(base);
+  // The section directions are kept; a remix keeps the clip's length, so no instrumental break is added.
+  const plan = base.vocals && answer?.ok ? readVocalPlan(answer.content, base.lyrics) : null;
+  const request = { ...base, plan: plan ? { ...plan, solo: null } : null, structure: !base.vocals && settings.kind === "sound" && answer?.ok ? readStructure(answer.content) : null };
+  try {
+    const seed = Math.floor(Math.random() * 2 ** 32);
+    const workflow = buildRemixWorkflow(request, caption, seed, { kind: settings.kind, denoise: CLOSENESS_DENOISE[settings.closeness] });
+    const id = await submitRunpodBody(config.runpod, remixJobBody(workflow, body.url as string));
+    await quietly(store().attach(record.id, id));
+    return NextResponse.json({ ok: true, job: jobToken("runpod", id), service: "runpod", caption });
+  } catch (error) {
+    console.warn("[produce] remix submit failed", error instanceof Error ? error.message : error);
+    const refused = error instanceof RunpodError && typeof error.httpStatus === "number";
+    if (!refused) {
+      // A timeout might have started the job anyway: it still counts.
+      await quietly(store().update(record.id, { status: "failed", error: "submit timed out" }));
+      await dropRemixInput(record.id);
+      return fail("The music model couldn't be reached. Try again in a moment.", 502);
+    }
+    return giveUp(error.httpStatus === 401 ? "The music studio refused this server's key. Check the music service settings." : "The music model couldn't be reached. Try again in a moment.", 502);
+  }
+}
+
 export async function GET(req: Request) {
   const userId = await signedIn();
   if (!userId) return fail("Sign in to produce songs.", 401);
   const url = new URL(req.url);
   const svc = service();
   const job = readJobToken(url.searchParams.get("job"));
-  if (!job) return NextResponse.json({ ok: true, available: Boolean(svc), service: svc?.kind ?? null });
+  if (!job) return NextResponse.json({ ok: true, available: Boolean(svc), service: svc?.kind ?? null, remix: svc?.kind === "runpod" && Boolean(remixConfig()) });
   if (!svc || svc.kind !== job.kind) return fail("Not found.", 404);
 
   if (svc.kind === "runpod") {
@@ -219,6 +330,7 @@ export async function POST(req: Request) {
     if (record === "forbidden") return fail("Unknown job.", 404);
     if (svc.kind === "runpod") await cancelRunpodJob(svc.config, job.id);
     if (record) await quietly(store().update(record.id, { status: "cancelled" }));
+    if (record) await dropRemixInput(record.id);
     return NextResponse.json({ ok: true });
   }
 
@@ -255,22 +367,16 @@ export async function POST(req: Request) {
     }
   }
 
+  if (body?.mode === "remix-upload" || body?.mode === "remix-start" || body?.mode === "remix-cancel") {
+    if (svc.kind !== "runpod") return fail("Remixing isn't set up on this server yet.", 503);
+    return remixRoute(userId, body);
+  }
+
   const parsed = parseProduceRequest(body);
   if (!parsed.ok) return fail(parsed.error, 400);
-  const premium = await isPremiumUser(userId).catch(() => false);
-  const limits = produceLimits(process.env, premium);
-  const reservation = await store().reserve(userId, svc.kind, limits, PRODUCE_FAMILY);
-  if (!reservation.ok) {
-    if (reservation.reason === "user") {
-      if (premium) return fail(`That's ${limits.perUser} produced songs today, the most for one day. Try again tomorrow.`, 429);
-      const more = produceLimits(process.env, true).perUser;
-      return fail(`That's ${limits.perUser} produced songs today, the most for one day on the free plan. Try again tomorrow, or get Premium for up to ${more} a day.`, 429);
-    }
-    if (reservation.reason === "month") return fail(`That's ${limits.perMonth} produced songs in the last 30 days, the most Premium includes. More open up as the oldest ones pass 30 days.`, 429);
-    if (reservation.reason === "everyone") return fail("Lots of songs are being produced today. Try again tomorrow.", 429);
-    if (reservation.reason === "active") return fail("You already have a song being produced. Wait for it to finish (or close the studio for half an hour), then try again.", 429);
-    return fail("The music studio is busy with other songs right now. Try again in a few minutes.", 429);
-  }
+  const reserved = await reserveSong(userId, svc.kind);
+  if (!reserved.ok) return reserved.response;
+  const reservation = reserved;
   // The style caption: written by the language model when it is available (never naming artists);
   // for an instrumental it also suggests the song's sections in the genre's own terms.
   const answer = await ask(captionMessages(parsed.request), captionSchema(parsed.request), 0.7, "plan", 20_000).catch(() => null);

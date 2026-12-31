@@ -365,7 +365,7 @@ test("route: start → queued → initializing → generating → done, then aud
     const post = (body: unknown) => route.POST(new Request("http://localhost/api/workspace/produce", { method: "POST", body: JSON.stringify(body) }));
 
     const available = await (await route.GET(new Request("http://localhost/api/workspace/produce"))).json();
-    assert.deepEqual(available, { ok: true, available: true, service: "runpod" });
+    assert.deepEqual(available, { ok: true, available: true, service: "runpod", remix: false });
     assert.equal(seen.length, 0, "checking availability must not contact RunPod");
 
     const start = await (await post({ mode: "start", title: "Paper Boats", feel: "warm pop", instruments: ["piano"], tempo: 92, beatsPerBar: 3, key: "Bb minor", vocals: false, duration: 60 })).json();
