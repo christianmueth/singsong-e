@@ -4,6 +4,7 @@
  * have Premium as if they paid for it.
  */
 import { currentUser } from "@clerk/nextjs/server";
+import { hasDatabaseUrl, prisma } from "@/lib/db";
 
 /** The listed emails, lower-cased. */
 export function premiumEmails(env: Record<string, string | undefined> = process.env): Set<string> {
@@ -33,4 +34,13 @@ export async function hasGrantedPremium(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Whether the signed-in person has Premium: a paid subscription, or given by the list. */
+export async function isPremiumUser(clerkUserId: string): Promise<boolean> {
+  if (hasDatabaseUrl) {
+    const user = await prisma.user.findFirst({ where: { clerkUserId }, select: { isPremium: true } }).catch(() => null);
+    if (user?.isPremium) return true;
+  }
+  return hasGrantedPremium();
 }

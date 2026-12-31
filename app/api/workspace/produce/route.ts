@@ -23,6 +23,7 @@ import {
 } from "@/lib/timeline/produce";
 import { cancelRunpodJob, getRunpodJob, getRunpodWorkers, runpodConfig, RunpodError, submitRunpodJob, type RunpodConfig } from "@/lib/timeline/runpod-produce";
 import { PRODUCE_FAMILY, produceLimits, produceStore } from "@/lib/timeline/produce-store";
+import { isPremiumUser } from "@/lib/premium";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -256,10 +257,16 @@ export async function POST(req: Request) {
 
   const parsed = parseProduceRequest(body);
   if (!parsed.ok) return fail(parsed.error, 400);
-  const limits = produceLimits();
+  const premium = await isPremiumUser(userId).catch(() => false);
+  const limits = produceLimits(process.env, premium);
   const reservation = await store().reserve(userId, svc.kind, limits, PRODUCE_FAMILY);
   if (!reservation.ok) {
-    if (reservation.reason === "user") return fail(`That's ${limits.perUser} produced songs today, the most for one day. Try again tomorrow.`, 429);
+    if (reservation.reason === "user") {
+      if (premium) return fail(`That's ${limits.perUser} produced songs today, the most for one day. Try again tomorrow.`, 429);
+      const more = produceLimits(process.env, true).perUser;
+      return fail(`That's ${limits.perUser} produced songs today, the most for one day on the free plan. Try again tomorrow, or get Premium for up to ${more} a day.`, 429);
+    }
+    if (reservation.reason === "month") return fail(`That's ${limits.perMonth} produced songs in the last 30 days, the most Premium includes. More open up as the oldest ones pass 30 days.`, 429);
     if (reservation.reason === "everyone") return fail("Lots of songs are being produced today. Try again tomorrow.", 429);
     if (reservation.reason === "active") return fail("You already have a song being produced. Wait for it to finish (or close the studio for half an hour), then try again.", 429);
     return fail("The music studio is busy with other songs right now. Try again in a few minutes.", 429);

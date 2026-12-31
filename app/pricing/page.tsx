@@ -14,6 +14,7 @@ const FREE = [
   "Song drafts: title, hook, lyrics, arrangement, key and tempo",
   "The song editor for lyrics, arrangement and production notes",
   "Demo audio from your draft",
+  "2 produced songs a day (finished, mixed audio)",
   "The audio editor: trim, fades, gain, speed, mute and solo",
   "Downloads: WAV, lyrics and project brief",
   "Cloud projects when you sign in",
@@ -22,6 +23,7 @@ const FREE = [
 // The same benefits the Billing page lists.
 const PREMIUM = [
   "Everything in Free",
+  "Up to 20 produced songs a day, 120 a month",
   "Unlimited AI-assisted songwriting and production-planning sessions",
   "Priority use of demo-audio generation, multitrack stem editing and export workflows",
   "A dedicated premium lane for collaborator handoff and release prep",

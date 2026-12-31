@@ -282,9 +282,27 @@ test("limits: per person per day, one at a time, everyone's cap and concurrency"
 });
 
 test("limits are read from the environment", () => {
-  assert.deepEqual(storeLib.produceLimits({}), { perUser: 5, dailyCap: 100, maxActive: 3 });
+  assert.deepEqual(storeLib.produceLimits({}), { perUser: 2, dailyCap: 100, maxActive: 3 });
+  assert.deepEqual(storeLib.produceLimits({}, true), { perUser: 20, perMonth: 120, dailyCap: 100, maxActive: 3 });
+  assert.deepEqual(storeLib.produceLimits({ PRODUCE_PREMIUM_PER_DAY: "15", PRODUCE_PREMIUM_PER_MONTH: "90" }, true), { perUser: 15, perMonth: 90, dailyCap: 100, maxActive: 3 });
   assert.deepEqual(storeLib.produceLimits({ PRODUCE_PER_DAY: "2", PRODUCE_DAILY_CAP: "20", PRODUCE_MAX_ACTIVE: "1" }), { perUser: 2, dailyCap: 20, maxActive: 1 });
-  assert.deepEqual(storeLib.produceLimits({ PRODUCE_PER_DAY: "junk" }).perUser, 5);
+  assert.deepEqual(storeLib.produceLimits({ PRODUCE_PER_DAY: "junk" }).perUser, 2);
+});
+
+test("Premium's monthly allowance counts the last 30 days, in memory and in the database", async () => {
+  let now = 2_000_000_000_000;
+  const store = storeLib.memoryStore(() => now);
+  const limits = { perUser: 2, perMonth: 3, dailyCap: 100, maxActive: 5 };
+  for (let day = 0; day < 3; day++) {
+    const reservation = await store.reserve("ann", "runpod", limits);
+    assert.ok(reservation.ok);
+    if (reservation.ok) await store.update(reservation.id, { status: "done" });
+    now += storeLib.DAY_MS;
+  }
+  assert.deepEqual(await store.reserve("ann", "runpod", limits), { ok: false, reason: "month" });
+  now += storeLib.MONTH_MS - 3 * storeLib.DAY_MS + 1; // the first song passes 30 days
+  assert.ok((await store.reserve("ann", "runpod", limits)).ok);
+  assert.equal(storeLib.decide({ mineToday: 0, everyoneToday: 0, mineActive: 0, everyoneActive: 0, mineMonth: 500 }, { perUser: 2, dailyCap: 9, maxActive: 9 }), true, "no monthly limit on the free plan");
 });
 
 test("the database store counts in one transaction and inserts a row", async () => {

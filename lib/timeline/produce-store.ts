@@ -3,7 +3,8 @@
  *
  * Every song started is a row in the ProduceJob table (Postgres, through Prisma). The limits are
  * counted from those rows, so they hold across Vercel's server instances and restarts:
- * - per person per day (PRODUCE_PER_DAY, default 5),
+ * - per person per day (PRODUCE_PER_DAY, default 2; Premium PRODUCE_PREMIUM_PER_DAY, default 20),
+ * - Premium per person per 30 days (PRODUCE_PREMIUM_PER_MONTH, default 120),
  * - everyone together per day (PRODUCE_DAILY_CAP, default 100),
  * - one song in progress per person at a time,
  * - songs in progress for everyone together (PRODUCE_MAX_ACTIVE, default 3).
@@ -21,17 +22,28 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 export const ACTIVE_MS = 35 * 60 * 1000;
 const ACTIVE = ["starting", "queued", "running"];
 
-export type ProduceLimits = { perUser: number; dailyCap: number; maxActive: number };
+/** perMonth: songs per person over the last 30 days, when set. */
+export type ProduceLimits = { perUser: number; dailyCap: number; maxActive: number; perMonth?: number };
+export const MONTH_MS = 30 * DAY_MS;
 
-export function produceLimits(env: Record<string, string | undefined> = process.env): ProduceLimits {
-  const read = (value: string | undefined, fallback: number) => {
-    const number = Number(value ?? fallback);
-    return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : fallback;
-  };
-  return { perUser: read(env.PRODUCE_PER_DAY, 5), dailyCap: read(env.PRODUCE_DAILY_CAP, 100), maxActive: read(env.PRODUCE_MAX_ACTIVE, 3) };
+const readLimit = (value: string | undefined, fallback: number) => {
+  const number = Number(value ?? fallback);
+  return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : fallback;
+};
+
+/**
+ * The "Produce it" limits. A produced song costs a few cents of GPU time (more after a cold start),
+ * so the free plan gets a taste (PRODUCE_PER_DAY, default 2 a day) and Premium, $12 a month, gets
+ * plenty while staying well under its price: PRODUCE_PREMIUM_PER_DAY (20 a day) and
+ * PRODUCE_PREMIUM_PER_MONTH (120 in any 30 days).
+ */
+export function produceLimits(env: Record<string, string | undefined> = process.env, premium = false): ProduceLimits {
+  const shared = { dailyCap: readLimit(env.PRODUCE_DAILY_CAP, 100), maxActive: readLimit(env.PRODUCE_MAX_ACTIVE, 3) };
+  if (premium) return { ...shared, perUser: readLimit(env.PRODUCE_PREMIUM_PER_DAY, 20), perMonth: readLimit(env.PRODUCE_PREMIUM_PER_MONTH, 120) };
+  return { ...shared, perUser: readLimit(env.PRODUCE_PER_DAY, 2) };
 }
 
-export type Reservation = { ok: true; id: string } | { ok: false; reason: "user" | "everyone" | "active" | "busy" };
+export type Reservation = { ok: true; id: string } | { ok: false; reason: "user" | "month" | "everyone" | "active" | "busy" };
 export type JobRecord = { id: string; clerkUserId: string; provider: string; providerJobId: string | null; status: string; audioUrl: string | null; error: string | null; createdAt: Date };
 export type JobUpdate = Partial<Pick<JobRecord, "status" | "audioUrl" | "error" | "providerJobId">>;
 
@@ -60,8 +72,9 @@ export function stemsLimits(env: Record<string, string | undefined> = process.en
 }
 
 /** Decides a reservation from the counts (shared by both stores, so they agree). */
-export function decide(counts: { mineToday: number; everyoneToday: number; mineActive: number; everyoneActive: number }, limits: ProduceLimits): true | "user" | "everyone" | "active" | "busy" {
+export function decide(counts: { mineToday: number; everyoneToday: number; mineActive: number; everyoneActive: number; mineMonth?: number }, limits: ProduceLimits): true | "user" | "month" | "everyone" | "active" | "busy" {
   if (counts.mineToday >= limits.perUser) return "user";
+  if (limits.perMonth !== undefined && (counts.mineMonth ?? 0) >= limits.perMonth) return "month";
   if (counts.everyoneToday >= limits.dailyCap) return "everyone";
   if (counts.mineActive > 0) return "active";
   if (counts.everyoneActive >= limits.maxActive) return "busy";
@@ -75,16 +88,19 @@ const localId = () => `mem${Date.now().toString(36)}${(counter++).toString(36)}`
 export function memoryStore(now: () => number = Date.now): ProduceStore {
   const jobs = new Map<string, JobRecord>();
   const prune = () => {
-    for (const [id, job] of jobs) if (now() - job.createdAt.getTime() >= DAY_MS) jobs.delete(id);
+    for (const [id, job] of jobs) if (now() - job.createdAt.getTime() >= MONTH_MS) jobs.delete(id);
   };
   const isActive = (job: JobRecord) => ACTIVE.includes(job.status) && now() - job.createdAt.getTime() < ACTIVE_MS;
+  const today = (job: JobRecord) => now() - job.createdAt.getTime() < DAY_MS;
   return {
     persistent: false,
     async reserve(userId, provider, limits, family = [provider]) {
       prune();
-      const all = [...jobs.values()].filter((job) => family.includes(job.provider));
+      const month = [...jobs.values()].filter((job) => family.includes(job.provider));
+      const all = month.filter(today);
       const mine = all.filter((job) => job.clerkUserId === userId);
-      const verdict = decide({ mineToday: mine.length, everyoneToday: all.length, mineActive: mine.filter(isActive).length, everyoneActive: all.filter(isActive).length }, limits);
+      const mineMonth = month.filter((job) => job.clerkUserId === userId).length;
+      const verdict = decide({ mineToday: mine.length, everyoneToday: all.length, mineActive: mine.filter(isActive).length, everyoneActive: all.filter(isActive).length, mineMonth }, limits);
       if (verdict !== true) return { ok: false, reason: verdict };
       const id = localId();
       jobs.set(id, { id, clerkUserId: userId, provider, providerJobId: null, status: "starting", audioUrl: null, error: null, createdAt: new Date(now()) });
@@ -121,13 +137,14 @@ export function prismaStore(client: typeof prisma = prisma, now: () => number = 
             const dayAgo = new Date(now() - DAY_MS);
             const activeSince = new Date(now() - ACTIVE_MS);
             const kind = { provider: { in: family } };
-            const [mineToday, everyoneToday, mineActive, everyoneActive] = await Promise.all([
+            const [mineToday, everyoneToday, mineActive, everyoneActive, mineMonth] = await Promise.all([
               tx.produceJob.count({ where: { ...kind, clerkUserId: userId, createdAt: { gte: dayAgo } } }),
               tx.produceJob.count({ where: { ...kind, createdAt: { gte: dayAgo } } }),
               tx.produceJob.count({ where: { ...kind, clerkUserId: userId, status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
               tx.produceJob.count({ where: { ...kind, status: { in: ACTIVE }, createdAt: { gte: activeSince } } }),
+              limits.perMonth === undefined ? Promise.resolve(0) : tx.produceJob.count({ where: { ...kind, clerkUserId: userId, createdAt: { gte: new Date(now() - MONTH_MS) } } }),
             ]);
-            const verdict = decide({ mineToday, everyoneToday, mineActive, everyoneActive }, limits);
+            const verdict = decide({ mineToday, everyoneToday, mineActive, everyoneActive, mineMonth }, limits);
             if (verdict !== true) return { ok: false, reason: verdict } as Reservation;
             const row = await tx.produceJob.create({ data: { clerkUserId: userId, provider, status: "starting" }, select: { id: true } });
             return { ok: true, id: row.id } as Reservation;

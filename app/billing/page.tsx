@@ -34,10 +34,12 @@ const FREE_HIGHLIGHTS = [
   "Song drafts: title, hook, lyrics, arrangement, key and tempo",
   "The song editor and the audio editor",
   "Demo audio from your draft",
+  "2 produced songs a day (finished, mixed audio)",
   "Downloads: WAV, lyrics and project brief",
   "Cloud projects when you sign in",
 ];
 const PREMIUM_HIGHLIGHTS = [
+  "Up to 20 produced songs a day, 120 a month",
   "Unlimited AI-assisted songwriting and production-planning sessions",
   "Priority demo-audio generation",
   "Priority multitrack stem editing and export",
@@ -51,6 +53,7 @@ const COMPARISON: Array<{ label: string; free: string; premium: string }> = [
   { label: "Cloud projects", free: "When signed in", premium: "Included" },
   { label: "Songwriting and planning sessions", free: "Included", premium: "Unlimited" },
   { label: "Demo audio", free: "Standard", premium: "Priority" },
+  { label: "Produced songs (finished audio)", free: "2 a day", premium: "20 a day, 120 a month" },
   { label: "Stem editing and export", free: "Standard", premium: "Priority" },
   { label: "Collaborator handoff and release prep", free: "\u2014", premium: "Premium lane" },
 ];
