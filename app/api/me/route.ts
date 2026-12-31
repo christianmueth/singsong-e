@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
+import { hasGrantedPremium } from "@/lib/premium";
 
 export async function GET() {
   try {
@@ -9,12 +10,12 @@ export async function GET() {
       return NextResponse.json({ ok: true, signedIn: false, isPremium: false });
     }
 
-    const user: any = await prisma.user.findFirst({ where: { clerkUserId: userId } });
+    const user = await prisma.user.findFirst({ where: { clerkUserId: userId }, select: { isPremium: true } }).catch(() => null);
 
     return NextResponse.json({
       ok: true,
       signedIn: true,
-      isPremium: Boolean(user?.isPremium),
+      isPremium: Boolean(user?.isPremium) || (await hasGrantedPremium()),
     });
   } catch {
     return NextResponse.json({ ok: false, signedIn: false, isPremium: false });

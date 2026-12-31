@@ -8,6 +8,7 @@ import HomeClerkAuthControls from "@/components/HomeClerkAuthControls";
 import SiteFooter from "@/components/SiteFooter";
 import { getOptionalClerkUserId } from "@/lib/clerk";
 import { safeGetUserByClerkId } from "@/lib/db";
+import { hasGrantedPremium } from "@/lib/premium";
 import { getPremiumDisplayPrice, getSubscriptionPeriod, type DisplayPrice } from "@/lib/stripe";
 import { STUDIO_HREF } from "@/lib/site";
 
@@ -71,12 +72,15 @@ export default async function BillingPage({ searchParams }: { searchParams: Bill
     logLabel: "[BillingPage]",
   });
   const billingReady = Boolean(user);
-  const isPremium = Boolean(user?.isPremium);
+  const paidPremium = Boolean(user?.isPremium);
+  // Premium given to the account (its email is on the server's list), with no subscription to manage.
+  const granted = !paidPremium && (await hasGrantedPremium());
+  const isPremium = paidPremium || granted;
   const status = user?.subscriptionStatus ?? null;
-  const trialing = isPremium && status === "trialing";
+  const trialing = paidPremium && status === "trialing";
   const [price, period] = await Promise.all([
     getPremiumDisplayPrice(),
-    isPremium && user?.stripeSubscriptionId ? getSubscriptionPeriod(user.stripeSubscriptionId) : Promise.resolve(null),
+    paidPremium && user?.stripeSubscriptionId ? getSubscriptionPeriod(user.stripeSubscriptionId) : Promise.resolve(null),
   ]);
   const premiumAmount = price ? formatAmount(price) : null;
   const perMonth = premiumAmount ? `${premiumAmount} a month` : "a monthly subscription";
@@ -91,7 +95,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Bill
           <PageHeading
             eyebrow="Plans & billing"
             title={isPremium ? "You're on SingSong-E Premium" : "Upgrade your AI music studio"}
-            subtitle={trialing ? "Your free trial is on. Every Premium feature is unlocked." : isPremium ? "Thanks for supporting SingSong-E. Manage your subscription below." : `Free to start. Premium is ${perMonth}, and you can cancel any time.`}
+            subtitle={granted ? "Premium is on for your account, free of charge. Every Premium feature is unlocked." : trialing ? "Your free trial is on. Every Premium feature is unlocked." : isPremium ? "Thanks for supporting SingSong-E. Manage your subscription below." : `Free to start. Premium is ${perMonth}, and you can cancel any time.`}
           />
 
           {banner ? (
@@ -107,18 +111,18 @@ export default async function BillingPage({ searchParams }: { searchParams: Bill
                 <h2 id="your-plan" className="mt-1 text-2xl font-semibold tracking-tight text-teal-950">{isPremium ? "Premium" : "Free"}</h2>
               </div>
               <span className={`rounded-full px-3 py-1 text-xs font-medium ${isPremium ? "bg-teal-600 text-white" : "bg-slate-100 text-slate-700"}`}>
-                {statusLabel(status, isPremium, billingReady, Boolean(period?.cancelAtPeriodEnd))}
+                {granted ? "Complimentary" : statusLabel(status, isPremium, billingReady, Boolean(period?.cancelAtPeriodEnd))}
               </span>
             </div>
 
             <dl className="mt-6 grid gap-5 text-sm sm:grid-cols-2">
               <div>
-                <dt className="text-slate-500">{trialing ? "Trial ends on" : isPremium ? (period?.cancelAtPeriodEnd ? "Ends on" : "Renews on") : "Billing"}</dt>
-                <dd className="mt-1 font-medium text-slate-950">{isPremium ? formatDate(period?.periodEnd ?? null) : "No subscription"}</dd>
+                <dt className="text-slate-500">{granted ? "Billing" : trialing ? "Trial ends on" : isPremium ? (period?.cancelAtPeriodEnd ? "Ends on" : "Renews on") : "Billing"}</dt>
+                <dd className="mt-1 font-medium text-slate-950">{granted ? "No subscription needed" : isPremium ? formatDate(period?.periodEnd ?? null) : "No subscription"}</dd>
               </div>
               <div>
                 <dt className="text-slate-500">Price</dt>
-                <dd className="mt-1 font-medium text-slate-950">{isPremium ? (premiumAmount ? `${premiumAmount} a month` : "Monthly") : "$0"}</dd>
+                <dd className="mt-1 font-medium text-slate-950">{granted ? "$0" : isPremium ? (premiumAmount ? `${premiumAmount} a month` : "Monthly") : "$0"}</dd>
               </div>
             </dl>
 
@@ -130,15 +134,17 @@ export default async function BillingPage({ searchParams }: { searchParams: Bill
 
             <div className="mt-6 flex flex-col gap-4 border-t border-teal-50 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-slate-600">
-                {isPremium
+                {granted
+                  ? "There's nothing to pay or manage: Premium stays on for this account."
+                  : isPremium
                   ? "Update your card, download invoices or cancel in the secure Stripe portal."
                   : hasSubscriptionHistory
                     ? `Your Premium subscription has ended. Upgrade again for ${perMonth}.`
                     : `You're on the free plan. Unlock Premium for ${perMonth}.`}
               </p>
-              {billingReady ? (
+              {billingReady && (!granted || hasSubscriptionHistory) ? (
                 <div className="shrink-0">
-                  <BillingActions isPremium={isPremium} hasCustomer={hasSubscriptionHistory} portalLabel={isPremium ? "Manage subscription" : "Past invoices"} />
+                  <BillingActions isPremium={isPremium} hasCustomer={hasSubscriptionHistory} portalLabel={paidPremium ? "Manage subscription" : "Past invoices"} />
                 </div>
               ) : null}
             </div>
